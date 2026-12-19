@@ -1,6 +1,3 @@
-// No console window behind the app in release builds (the installer).
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 //! Irish: one window. The app's own UI is the `main` webview; each Roblox
 //! account is a child webview (its own login folder) laid over the UI's
 //! content area and shown or hidden like a tab.
@@ -8,6 +5,7 @@
 //! Every command that creates or changes webviews is `async`: on Windows,
 //! doing that from a synchronous command deadlocks the event loop.
 
+// No console window behind the app in release builds (the installer).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
