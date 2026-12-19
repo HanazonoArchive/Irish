@@ -21,16 +21,21 @@ spikes/accounts-app/        spikes 2 + 3: small Tauri app
 
 ## Setup (Windows 10/11)
 
-1. Install Rust with the MSVC toolchain: <https://rustup.rs> (accept the Visual Studio Build Tools prompt).
-2. WebView2 Runtime (already on Windows 11 and most Windows 10).
-3. Roblox installed normally.
+Rust is installed **inside this project only**, in a hidden `.toolchain\` folder. Nothing goes on your PATH or into Program Files.
 
-Run everything from the repo root.
+1. Double-click **`setup.cmd`**. It downloads Rust (~300 MB) and a portable GCC (~250 MB) into `.toolchain\`. Takes a few minutes.
+2. Use the `run-*.cmd` files below, or `rcargo.cmd` in place of `cargo` (e.g. `.\rcargo test`).
+
+You also need the WebView2 Runtime, which Windows 11 and most Windows 10 PCs already have, and Roblox installed normally.
+
+**Removing it:** double-click **`uninstall.cmd`**, then delete the project folder. That removes the toolchain, the build output (`target\`, which grows to a few GB) and the spike app's saved logins in `%LOCALAPPDATA%\dev.hanazono.rbxhub.spike`. Deleting the folder alone also works; `uninstall.cmd` just cleans those two outside spots too.
+
+Why the "GNU" flavor of Rust: the usual Windows flavor (MSVC) needs Visual Studio Build Tools, which install system-wide. GNU plus a portable GCC can live entirely in this folder.
 
 ## Spike 1: multi-instance
 
 ```powershell
-cargo run -p multi-instance -- hold
+run-spike1.cmd
 ```
 
 1. **Close every Roblox client first.** Then start the command above.
@@ -43,7 +48,7 @@ cargo run -p multi-instance -- hold
 Bonus check of the server API:
 
 ```powershell
-cargo run -p multi-instance -- servers 606849621
+run-servers.cmd 606849621
 ```
 
 Should print Job IDs with players and ping.
@@ -51,7 +56,7 @@ Should print Job IDs with players and ping.
 ## Spikes 2 + 3: accounts app
 
 ```powershell
-cargo run -p accounts-app
+run-app.cmd
 ```
 
 First run shows the disclaimer; tick the box to continue. The header shows **LOCK** (`held` is what you want) and **CLIENTS**.
