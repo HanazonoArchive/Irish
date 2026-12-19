@@ -77,8 +77,11 @@ fn list_accounts(window: Window, app: AppHandle) -> Result<Vec<String>, String> 
 }
 
 /// Open (or focus) the window for an account. A new account starts at the login page.
+///
+/// Must be async: on Windows, creating a webview window from a synchronous
+/// command deadlocks and the new window stays blank.
 #[tauri::command]
-fn open_account(window: Window, app: AppHandle, name: String) -> Result<(), String> {
+async fn open_account(window: Window, app: AppHandle, name: String) -> Result<(), String> {
     require_main(&window)?;
     if !launch::is_valid_account_name(&name) {
         return Err("Use 1-32 letters, numbers, - or _".into());
@@ -115,7 +118,7 @@ fn open_account(window: Window, app: AppHandle, name: String) -> Result<(), Stri
 
 /// Spike 3: send one account into one exact server.
 #[tauri::command]
-fn join(
+async fn join(
     window: Window,
     app: AppHandle,
     name: String,
