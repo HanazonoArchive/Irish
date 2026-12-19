@@ -222,6 +222,54 @@ fn via_account(store: &Store, via: Option<String>) -> Option<String> {
     acc.user_id.map(|_| acc.id)
 }
 
+/// One-time login ticket for this account. First from its roblox.com page;
+/// if the browser blocks that cross-site request, from a short-lived hidden
+/// page on auth.roblox.com that shares the same login (same-site, no check).
+async fn get_ticket(app: &AppHandle, id: &str) -> Result<String, String> {
+    let w = ready_view(app, id).await?;
+    let first = webjs::eval_promise(&w, webjs::TICKET_JS, Duration::from_secs(15)).await;
+    match first {
+        Ok(v) => return v.as_str().filter(|t| launch::is_ticket(t)).map(str::to_string).ok_or_else(|| "unexpected ticket".into()),
+        Err(e) if e.contains("not signed in") => return Err(e),
+        Err(_) => {}
+    }
+
+    let label = format!("auth-{id}");
+    if let Some(old) = app.get_webview(&label) {
+        let _ = old.close();
+    }
+    let window = app.get_window("main").ok_or("main window missing")?;
+    let builder = WebviewBuilder::new(
+        &label,
+        WebviewUrl::External("https://auth.roblox.com/v1/metadata".parse().unwrap()),
+    )
+    .data_directory(app.state::<Store>().profiles.join(id));
+    let helper = window
+        .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
+        .map_err(|e| e.to_string())?;
+    let _ = helper.hide();
+
+    let result = async {
+        for _ in 0..20 {
+            sleep_ms(500).await;
+            let ready = webjs::eval_promise(
+                &helper,
+                "document.readyState === 'complete' && location.origin === 'https://auth.roblox.com'",
+                Duration::from_secs(3),
+            )
+            .await;
+            if matches!(ready, Ok(serde_json::Value::Bool(true))) {
+                let v = webjs::eval_promise(&helper, webjs::TICKET_JS, Duration::from_secs(15)).await?;
+                return v.as_str().filter(|t| launch::is_ticket(t)).map(str::to_string).ok_or_else(|| "unexpected ticket".to_string());
+            }
+        }
+        Err("auth.roblox.com did not load".to_string())
+    }
+    .await;
+    let _ = helper.close();
+    result
+}
+
 /// Start Roblox as this account: get a one-time login ticket from its own
 /// roblox.com page and open the ticketed launch link. Never logs the link.
 async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str>) -> Result<(), String> {
@@ -230,11 +278,8 @@ async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str
             return Err("bad Job ID".into());
         }
     }
-    let w = ready_view(app, id).await?;
-    let ticket = webjs::eval_promise(&w, webjs::TICKET_JS, Duration::from_secs(20))
-        .await
-        .map_err(|e| format!("couldn't get a login ticket: {e}"))?;
-    let ticket = ticket.as_str().filter(|t| launch::is_ticket(t)).ok_or("roblox.com returned an unexpected ticket")?;
+    let ticket = get_ticket(app, id).await.map_err(|e| format!("couldn't get a login ticket: {e}"))?;
+    let ticket = ticket.as_str();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())

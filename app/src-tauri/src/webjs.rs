@@ -26,17 +26,20 @@ pub const IDENTITY_JS: &str = r#"(async () => {
 
 /// A one-time login ticket for launching Roblox as this page's account.
 /// roblox.com makes it from the page's own session; the cookie stays there.
+/// Works from any roblox.com page, but on www.roblox.com the browser checks
+/// the cross-site request first; from an auth.roblox.com page it's same-site.
 pub const TICKET_JS: &str = r#"(async () => {
+  const same = location.origin === "https://auth.roblox.com";
+  const url = same ? "/v1/authentication-ticket" : "https://auth.roblox.com/v1/authentication-ticket";
   let token = "";
   for (let i = 0; i < 2; i++) {
-    const r = await fetch("https://auth.roblox.com/v1/authentication-ticket", {
-      method: "POST", credentials: "include",
-      headers: { "content-type": "application/json", "x-csrf-token": token, "RBXAuthenticationNegotiation": "1" },
-      body: "{}" });
+    const headers = { "x-csrf-token": token };
+    if (same) headers["RBXAuthenticationNegotiation"] = "1";
+    const r = await fetch(url, { method: "POST", credentials: "include", headers });
     if (r.status === 403 && r.headers.get("x-csrf-token")) { token = r.headers.get("x-csrf-token"); continue; }
     if (r.status === 401) throw new Error("not signed in");
     const t = r.headers.get("rbx-authentication-ticket");
-    if (!t) throw new Error("no ticket (" + r.status + ")");
+    if (!t) throw new Error("no ticket in the answer (" + r.status + ")");
     return t;
   }
   throw new Error("ticket request refused");
