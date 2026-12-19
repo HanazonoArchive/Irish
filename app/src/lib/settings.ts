@@ -23,6 +23,7 @@ export type Settings = {
   showPromptTab: boolean; // switch to the tab if Roblox doesn't start
   promptWait: number; // seconds to wait before doing that
   cacheMinutes: number; // keep server lists this long between loads, 0 = off
+  nameWindows: boolean; // title Roblox windows "Roblox · <account>"
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showPromptTab: true,
   promptWait: 6,
   cacheMinutes: 5,
+  nameWindows: true,
 };
 
 type Palette = {

@@ -118,6 +118,20 @@ export const Spinner = (p: P) => (
   </svg>
 );
 
+export const MonitorIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="12" rx="1.5" />
+    <path d="M8 20h8M12 16v4" />
+  </svg>
+);
+export const GridIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="3" width="7.5" height="7.5" rx="1" />
+    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1" />
+    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1" />
+    <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1" />
+  </svg>
+);
 export const CopyIcon = (p: P) => (
   <svg {...base} {...p}>
     <rect x="8" y="8" width="12" height="12" rx="2" />

@@ -12,6 +12,7 @@ mod launcher;
 mod webjs;
 
 use accounts::{Account, Store};
+use rbx_core::clients;
 use rbx_core::games::{self, GameInfo};
 use rbx_core::instance::{running_clients, LockState, MultiInstanceGuard};
 use rbx_core::launch;
@@ -34,6 +35,34 @@ struct AppState {
     _guard: Option<MultiInstanceGuard>,
     http: rbx_core::reqwest::Client,
     view: Mutex<ViewState>,
+    clients: Mutex<ClientOwners>,
+}
+
+/// Which account each running client belongs to. A client is matched to
+/// the launch that happened just before its process started.
+#[derive(Default)]
+struct ClientOwners {
+    /// (account id, unix seconds) launches not matched to a process yet.
+    pending: Vec<(String, u64)>,
+    by_pid: HashMap<u32, String>,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientInfo {
+    pid: u32,
+    account_id: Option<String>,
+    started_at: u64,
+    memory_mb: u64,
+    /// "open", "minimized" or "none" (no window yet)
+    window: &'static str,
 }
 
 #[derive(Default)]
@@ -136,6 +165,9 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
                 // Hand the launch URI to Windows. Never log or store it:
                 // it carries a short-lived login ticket.
                 let ok = open::that_detached(url.as_str()).is_ok();
+                if ok {
+                    emit_app.state::<AppState>().clients.lock().unwrap().pending.push((account.clone(), unix_now()));
+                }
                 let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
                 return false;
             }
@@ -165,6 +197,9 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
             return;
         }
         let ok = open::that_detached(&uri).is_ok();
+        if ok {
+            emit_app.state::<AppState>().clients.lock().unwrap().pending.push((account.clone(), unix_now()));
+        }
         let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
     });
     Ok((w, true))
@@ -287,6 +322,9 @@ async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str
     let tracker = 100_000_000_000 + (now as u64 % 899_999_999_999);
     let uri = launch::player_uri(ticket, place_id, job_id, tracker, now);
     let ok = open::that_detached(&uri).is_ok();
+    if ok {
+        app.state::<AppState>().clients.lock().unwrap().pending.push((id.to_string(), unix_now()));
+    }
     let _ = app.emit_to("main", "launched", (id.to_string(), ok));
     if ok {
         Ok(())
@@ -623,6 +661,116 @@ async fn friends_in_game(webview: Webview, app: AppHandle, id: String) -> Result
     serde_json::from_value(v).map_err(|e| format!("unexpected answer: {e}"))
 }
 
+// ---------------------------------------------------------------- clients
+
+/// Running Roblox clients, matched to accounts. With `name_windows`, each
+/// matched window is titled "Roblox · <account>" so Alt-Tab shows who's who.
+#[tauri::command]
+async fn list_clients(
+    webview: Webview,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+    name_windows: bool,
+) -> Result<Vec<ClientInfo>, String> {
+    require_main(&webview)?;
+    let procs = clients::list_processes();
+    let owners = {
+        let mut o = state.clients.lock().unwrap();
+        o.by_pid.retain(|pid, _| procs.iter().any(|p| p.pid == *pid));
+        let now = unix_now();
+        o.pending.retain(|(_, t)| now.saturating_sub(*t) < 180);
+        // Oldest launch first: it takes the earliest new process after it.
+        o.pending.sort_by_key(|(_, t)| *t);
+        let mut i = 0;
+        while i < o.pending.len() {
+            let (acc, t) = o.pending[i].clone();
+            let found = procs
+                .iter()
+                .filter(|p| !o.by_pid.contains_key(&p.pid))
+                .filter(|p| p.started_at + 3 >= t && p.started_at <= t + 120)
+                .min_by_key(|p| p.started_at)
+                .map(|p| p.pid);
+            match found {
+                Some(pid) => {
+                    o.by_pid.insert(pid, acc);
+                    o.pending.remove(i);
+                }
+                None => i += 1,
+            }
+        }
+        o.by_pid.clone()
+    };
+    let names: HashMap<String, String> = store
+        .list()
+        .into_iter()
+        .map(|a| {
+            let n = a.display_name.clone().or(a.username.clone()).unwrap_or_else(|| "account".into());
+            (a.id, n)
+        })
+        .collect();
+    Ok(procs
+        .into_iter()
+        .map(|p| {
+            let account_id = owners.get(&p.pid).cloned();
+            if name_windows {
+                if let Some(n) = account_id.as_ref().and_then(|a| names.get(a)) {
+                    let _ = clients::set_title(p.pid, &format!("Roblox · {n}"));
+                }
+            }
+            ClientInfo {
+                pid: p.pid,
+                account_id,
+                started_at: p.started_at,
+                memory_mb: p.memory_mb,
+                window: match clients::window_state(p.pid) {
+                    clients::WindowState::Open => "open",
+                    clients::WindowState::Minimized => "minimized",
+                    clients::WindowState::None => "none",
+                },
+            }
+        })
+        .collect())
+}
+
+/// focus, minimize or close one client.
+#[tauri::command]
+async fn client_action(webview: Webview, pid: u32, action: String) -> Result<(), String> {
+    require_main(&webview)?;
+    if !clients::is_client(pid) {
+        return Err("That Roblox client is no longer running".into());
+    }
+    match action.as_str() {
+        "focus" => clients::focus(pid),
+        "minimize" => clients::minimize(pid),
+        "close" => clients::close(pid),
+        _ => Err("unknown action".into()),
+    }
+}
+
+/// Arrange clients in a grid on the main screen, or minimize them all.
+#[tauri::command]
+async fn clients_arrange(webview: Webview, pids: Vec<u32>, mode: String) -> Result<(), String> {
+    require_main(&webview)?;
+    let running: Vec<u32> = clients::list_processes().into_iter().map(|c| c.pid).collect();
+    let pids: Vec<u32> = pids.into_iter().filter(|p| running.contains(p)).collect();
+    match mode.as_str() {
+        "minimize" => {
+            for pid in pids {
+                let _ = clients::minimize(pid);
+            }
+            Ok(())
+        }
+        "tile" => {
+            let area = clients::work_area().ok_or("Couldn't read the screen size")?;
+            for (pid, r) in pids.iter().zip(clients::tile_rects(pids.len(), area)) {
+                let _ = clients::place(*pid, r);
+            }
+            Ok(())
+        }
+        _ => Err("unknown arrangement".into()),
+    }
+}
+
 fn main() {
     // Take the lock on the main thread, before anything else, and keep it.
     let before = running_clients();
@@ -646,6 +794,7 @@ fn main() {
             _guard: guard,
             http: servers::client(),
             view: Mutex::new(ViewState::default()),
+            clients: Mutex::new(ClientOwners::default()),
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
@@ -670,7 +819,10 @@ fn main() {
             check_servers,
             game_info,
             avatars,
-            friends_in_game
+            friends_in_game,
+            list_clients,
+            client_action,
+            clients_arrange
         ])
         .run(tauri::generate_context!())
         .expect("error while running Irish");

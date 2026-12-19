@@ -2,15 +2,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomPanel } from "./components/BottomPanel";
+import { ClientsPage } from "./components/ClientsPage";
 import { Disclaimer } from "./components/Disclaimer";
-import { GearIcon, ServerIcon, Spinner } from "./components/icons";
+import { GearIcon, MonitorIcon, ServerIcon, Spinner } from "./components/icons";
 import { ServerBrowser } from "./components/ServerBrowser";
 import { SettingsPage } from "./components/SettingsPage";
 import { Avatar, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
-import { accountName, api, errorText, rateLimitSeconds, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
+import { accountName, api, errorText, rateLimitSeconds, type Account, type ClientInfo, type FriendInGame, type Server, type Status } from "./lib/api";
 import { ageText, clearCache, readCache, writeCache, type CacheEntry } from "./lib/serverCache";
 import { applyTheme, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
@@ -27,7 +28,8 @@ import {
 
 const SERVERS_TAB = "__servers__";
 const SETTINGS_TAB = "__settings__";
-const isAppTab = (t: string) => t === SERVERS_TAB || t === SETTINGS_TAB;
+const CLIENTS_TAB = "__clients__";
+const isAppTab = (t: string) => t === SERVERS_TAB || t === SETTINGS_TAB || t === CLIENTS_TAB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
@@ -48,6 +50,8 @@ export default function App() {
   const [storedSettings, setSettings] = usePersistent<Settings>("settings2", DEFAULT_SETTINGS);
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [clientsOpen, setClientsOpen] = useState(false);
+  const [clients, setClients] = useState<ClientInfo[]>([]);
 
   // ---- session state ----
   const [status, setStatus] = useState<Status | null>(null);
@@ -141,6 +145,41 @@ export default function App() {
     const t = setInterval(tick, 3000);
     return () => clearInterval(t);
   }, []);
+
+  // ---- running Roblox clients ----
+  const nameWindowsRef = useRef(settings.nameWindows);
+  nameWindowsRef.current = settings.nameWindows;
+  const refreshClients = useCallback(
+    () => api.listClients(nameWindowsRef.current).then(setClients).catch(() => {}),
+    [],
+  );
+  useEffect(() => {
+    void refreshClients();
+    const t = setInterval(refreshClients, 3000);
+    return () => clearInterval(t);
+  }, [refreshClients]);
+  const clientByAccount = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const c of clients) if (c.accountId && m[c.accountId] == null) m[c.accountId] = c.pid;
+    return m;
+  }, [clients]);
+  const clientAction = async (pid: number, action: "focus" | "minimize" | "close") => {
+    try {
+      await api.clientAction(pid, action);
+      if (action === "close") log(`Closed Roblox client ${pid}`);
+    } catch (e) {
+      log(errorText(e), "error");
+    }
+    setTimeout(() => void refreshClients(), 400);
+  };
+  const arrangeClients = async (mode: "tile" | "minimize") => {
+    try {
+      await api.arrangeClients(clients.map((c) => c.pid), mode);
+    } catch (e) {
+      log(errorText(e), "error");
+    }
+    setTimeout(() => void refreshClients(), 400);
+  };
 
   // ---- accounts ----
   const refreshAccounts = useCallback(async () => {
@@ -250,12 +289,22 @@ export default function App() {
     if (id === SETTINGS_TAB) setSettingsOpen(false);
   };
 
+  const openClients = () => {
+    setClientsOpen(true);
+    setActiveTab(CLIENTS_TAB);
+  };
+
   const openSettings = () => {
     setSettingsOpen(true);
     setActiveTab(SETTINGS_TAB);
   };
 
   const closeTab = async (id: string) => {
+    if (id === CLIENTS_TAB) {
+      setClientsOpen(false);
+      setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
+      return;
+    }
     if (id === SETTINGS_TAB) {
       setSettingsOpen(false);
       setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
@@ -668,6 +717,8 @@ export default function App() {
           onOpen={openTab}
           onSignIn={startSignIn}
           signingIn={false}
+          clientByAccount={clientByAccount}
+          onFocusClient={(pid) => void clientAction(pid, "focus")}
           onRemove={removeAccount}
           games={games}
           activePlace={loadedPlace}
@@ -681,6 +732,12 @@ export default function App() {
             <Tab active={activeTab === SERVERS_TAB} onClick={() => setActiveTab(SERVERS_TAB)}>
               <ServerIcon width={13} height={13} /> Servers
             </Tab>
+            {clientsOpen && (
+              <Tab active={activeTab === CLIENTS_TAB} onClick={() => setActiveTab(CLIENTS_TAB)} onClose={() => closeTab(CLIENTS_TAB)}>
+                <MonitorIcon width={13} height={13} /> Clients
+                <span className="text-faint">{clients.length}</span>
+              </Tab>
+            )}
             {settingsOpen && (
               <Tab active={activeTab === SETTINGS_TAB} onClick={() => setActiveTab(SETTINGS_TAB)} onClose={() => closeTab(SETTINGS_TAB)}>
                 <GearIcon width={13} height={13} /> Settings
@@ -715,6 +772,17 @@ export default function App() {
           </TabStrip>
 
           <div className="relative min-h-0 flex-1">
+            {activeTab === CLIENTS_TAB && (
+              <ClientsPage
+                clients={clients}
+                accounts={byId}
+                avatars={avatars}
+                nameWindows={settings.nameWindows}
+                setNameWindows={(v) => setSettings({ ...settings, nameWindows: v })}
+                onAction={(pid, a) => void clientAction(pid, a)}
+                onArrange={(m) => void arrangeClients(m)}
+              />
+            )}
             {activeTab === SETTINGS_TAB && (
               <SettingsPage
                 settings={settings}
@@ -803,7 +871,7 @@ export default function App() {
         </main>
       </div>
 
-      <StatusBar status={status} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} lastLog={logs[0]?.text} />
+      <StatusBar status={status} clientCount={clients.length} onClients={openClients} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} lastLog={logs[0]?.text} />
 
       {!agreed && <Disclaimer onAgree={() => setAgreed(true)} />}
     </div>

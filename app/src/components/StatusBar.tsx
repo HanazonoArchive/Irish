@@ -3,11 +3,15 @@ import { TerminalIcon } from "./icons";
 
 export function StatusBar({
   status,
+  clientCount,
+  onClients,
   panelOpen,
   onTogglePanel,
   lastLog,
 }: {
   status: Status | null;
+  clientCount: number;
+  onClients: () => void;
   panelOpen: boolean;
   onTogglePanel: () => void;
   lastLog?: string;
@@ -27,9 +31,9 @@ export function StatusBar({
       <span title={status?.lock}>
         Lock <span className={lockOk ? "text-good" : "text-bad"}>{status ? status.lock.split(":")[0] : "…"}</span>
       </span>
-      <span>
-        Clients <span className="text-ink">{status?.clients ?? 0}</span>
-      </span>
+      <button className="hover:text-ink" title="Show running Roblox clients" onClick={onClients}>
+        Clients <span className="text-ink">{clientCount}</span>
+      </button>
     </footer>
   );
 }

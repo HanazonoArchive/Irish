@@ -48,6 +48,14 @@ export type FriendInGame = {
   game: string;
 };
 
+export type ClientInfo = {
+  pid: number;
+  accountId?: string | null;
+  startedAt: number;
+  memoryMb: number;
+  window: "open" | "minimized" | "none";
+};
+
 export type Bounds = { x: number; y: number; width: number; height: number };
 
 export const api = {
@@ -70,6 +78,9 @@ export const api = {
   gameInfo: (placeId: number) => invoke<GameInfo | null>("game_info", { placeId }),
   avatars: (userIds: number[]) => invoke<Record<string, string>>("avatars", { userIds }),
   friendsInGame: (id: string) => invoke<FriendInGame[]>("friends_in_game", { id }),
+  listClients: (nameWindows: boolean) => invoke<ClientInfo[]>("list_clients", { nameWindows }),
+  clientAction: (pid: number, action: "focus" | "minimize" | "close") => invoke<void>("client_action", { pid, action }),
+  arrangeClients: (pids: number[], mode: "tile" | "minimize") => invoke<void>("clients_arrange", { pids, mode }),
 };
 
 /** What to call an account in the UI. */

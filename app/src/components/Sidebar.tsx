@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { accountName, type Account } from "../lib/api";
 import type { SavedGame } from "../lib/types";
-import { GamepadIcon, PlusIcon, Spinner, StarIcon, TabIcon, TrashIcon, UserIcon, XIcon } from "./icons";
+import { GamepadIcon, MonitorIcon, PlusIcon, Spinner, StarIcon, TabIcon, TrashIcon, UserIcon, XIcon } from "./icons";
 
 type Props = {
   accounts: Account[];
@@ -12,6 +12,9 @@ type Props = {
   onOpen: (id: string) => void;
   onSignIn: () => void;
   signingIn: boolean;
+  /** account id → pid of its running Roblox client */
+  clientByAccount: Record<string, number>;
+  onFocusClient: (pid: number) => void;
   onRemove: (id: string) => Promise<void>;
 
   games: SavedGame[];
@@ -71,6 +74,7 @@ export function Sidebar(p: Props) {
             );
           }
           const known = !!a.userId;
+          const pid = p.clientByAccount[a.id];
           return (
             <li key={a.id}>
               <div
@@ -83,7 +87,15 @@ export function Sidebar(p: Props) {
                   isPrimary ? "bg-iris-soft" : "hover:bg-surface-2"
                 }`}
               >
-                <Avatar account={a} url={a.userId ? p.avatars[a.userId] : undefined} />
+                <span className="relative">
+                  <Avatar account={a} url={a.userId ? p.avatars[a.userId] : undefined} />
+                  {pid != null && (
+                    <span
+                      title="In game"
+                      className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-bg bg-deal"
+                    />
+                  )}
+                </span>
                 <span className="min-w-0 flex-1 leading-tight">
                   <span className="flex items-center gap-1">
                     <span className="truncate font-medium" style={{ color: a.color }}>
@@ -96,6 +108,18 @@ export function Sidebar(p: Props) {
                   </span>
                 </span>
                 <span className="flex opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                  {pid != null && (
+                    <button
+                      className="icon-btn size-6 text-deal"
+                      title="Show this account's Roblox window"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        p.onFocusClient(pid);
+                      }}
+                    >
+                      <MonitorIcon width={14} height={14} />
+                    </button>
+                  )}
                   <button
                     className="icon-btn size-6"
                     title="Open roblox.com tab"
