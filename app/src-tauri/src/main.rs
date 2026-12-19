@@ -152,6 +152,18 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
     let emit_app = app.clone();
     let account = id.to_string();
     launcher::install(&w, move |uri| {
+        // roblox:// links carry no login, so the Roblox app would join as
+        // whoever it's logged into. Re-launch them with this account's ticket.
+        if let Some((place, job)) = launch::parse_app_link(&uri) {
+            let app = emit_app.clone();
+            let account = account.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = launch_as(&app, &account, place, job.as_deref()).await {
+                    let _ = app.emit_to("main", "launch-failed", (account, e));
+                }
+            });
+            return;
+        }
         let ok = open::that_detached(&uri).is_ok();
         let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
     });
@@ -208,6 +220,34 @@ fn via_account(store: &Store, via: Option<String>) -> Option<String> {
     let id = via?;
     let acc = store.get(&id)?;
     acc.user_id.map(|_| acc.id)
+}
+
+/// Start Roblox as this account: get a one-time login ticket from its own
+/// roblox.com page and open the ticketed launch link. Never logs the link.
+async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str>) -> Result<(), String> {
+    if let Some(job) = job_id {
+        if !launch::is_job_id(job) {
+            return Err("bad Job ID".into());
+        }
+    }
+    let w = ready_view(app, id).await?;
+    let ticket = webjs::eval_promise(&w, webjs::TICKET_JS, Duration::from_secs(20))
+        .await
+        .map_err(|e| format!("couldn't get a login ticket: {e}"))?;
+    let ticket = ticket.as_str().filter(|t| launch::is_ticket(t)).ok_or("roblox.com returned an unexpected ticket")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tracker = 100_000_000_000 + (now as u64 % 899_999_999_999);
+    let uri = launch::player_uri(ticket, place_id, job_id, tracker, now);
+    let ok = open::that_detached(&uri).is_ok();
+    let _ = app.emit_to("main", "launched", (id.to_string(), ok));
+    if ok {
+        Ok(())
+    } else {
+        Err("Windows could not open Roblox".into())
+    }
 }
 
 fn close_view(app: &AppHandle, state: &AppState, id: &str) {
@@ -438,17 +478,15 @@ async fn set_view_bounds(
 
 // ---------------------------------------------------------------- joining
 
-/// Send one account into one exact server. Works without opening its tab.
+/// Send one account into one exact server, logged in as that account.
+/// Works without opening its tab.
 #[tauri::command]
 async fn join(webview: Webview, app: AppHandle, id: String, place_id: u64, job_id: String) -> Result<(), String> {
     require_main(&webview)?;
     check_id(&id)?;
-    let url = launch::join_url(place_id, job_id.trim())?;
-    let (w, created) = ensure_view(&app, &id, &url)?;
-    if !created {
-        w.navigate(url.parse().map_err(|_| "bad URL")?).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let job = job_id.trim();
+    launch::join_url(place_id, job)?; // validates place and Job ID
+    launch_as(&app, &id, place_id, Some(job)).await
 }
 
 // ---------------------------------------------------------------- servers & games

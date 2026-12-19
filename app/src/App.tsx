@@ -301,6 +301,7 @@ export default function App() {
         log(`@${existing.username} is already added`, "error");
       }),
       listen<[string, string]>("account-error", ({ payload: [, err] }) => log(`Sign-in: ${err}`, "error")),
+      listen<[string, string]>("launch-failed", ({ payload: [id, err] }) => log(`Couldn't launch: ${err}`, "error", id)),
       listen<[string, boolean]>("launched", ({ payload: [id, ok] }) => {
         clearTimeout(promptTimers.current.get(id));
         promptTimers.current.delete(id);
@@ -587,20 +588,13 @@ export default function App() {
         : "Primary account is not signed in"
       : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}, primary first`;
 
-  // If Roblox doesn't start, the account's tab may be showing a prompt.
+  // A failed join usually means the account's roblox.com page needs
+  // attention (signed out, verification): show that tab.
   const promptTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const watchLaunch = (id: string) => {
-    clearTimeout(promptTimers.current.get(id));
+  const showTabAfterFailure = (id: string) => {
     if (!settings.showPromptTab) return;
-    promptTimers.current.set(
-      id,
-      setTimeout(() => {
-        promptTimers.current.delete(id);
-        setTabs((t) => (t.includes(id) ? t : [...t, id]));
-        setActiveTab(id);
-        log("Roblox didn't start. Check this tab for a prompt.", "error", id);
-      }, settings.promptWait * 1000),
-    );
+    setTabs((t) => (t.includes(id) ? t : [...t, id]));
+    setActiveTab(id);
   };
 
   const join = async (place: number, jobId: string) => {
@@ -612,12 +606,13 @@ export default function App() {
       for (let i = 0; i < joinTargets.length; i++) {
         const id = joinTargets[i];
         try {
+          // Resolves once Roblox was started with this account's login.
           await api.join(id, place, jobId);
-          log(`joining ${jobId.slice(0, 8)}…`, "info", id);
+          log(`joined ${jobId.slice(0, 8)}…`, "info", id);
           if (settings.openTabOnJoin) setTabs((t) => (t.includes(id) ? t : [...t, id]));
-          watchLaunch(id);
         } catch (e) {
-          log(errorText(e), "error", id);
+          log(`Couldn't join: ${errorText(e)}`, "error", id);
+          showTabAfterFailure(id);
         }
         if (i < joinTargets.length - 1 && gap > 0) await sleep(gap * 1000);
       }

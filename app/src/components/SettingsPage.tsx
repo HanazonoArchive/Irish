@@ -93,23 +93,11 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             onChange={(v) => set("openTabOnJoin", v)}
           />
           <Toggle
-            label="Show the tab if Roblox doesn't start"
-            hint="Irish skips the Open prompt for Roblox links. If a launch still doesn't happen, it switches to that account's tab so you can see why."
+            label="Show the account's tab if a join fails"
+            hint="Usually it means that account is signed out or roblox.com wants a check. Joins always use the chosen account's own login."
             value={s.showPromptTab}
             onChange={(v) => set("showPromptTab", v)}
           />
-          <Row label="Wait before showing it" hint={`${s.promptWait} s`}>
-            <input
-              type="range"
-              min={3}
-              max={20}
-              step={1}
-              value={s.promptWait}
-              disabled={!s.showPromptTab}
-              onChange={(e) => set("promptWait", Number(e.target.value))}
-              className="w-56 accent-iris disabled:opacity-40"
-            />
-          </Row>
         </Group>
 
         <Group title="Servers">

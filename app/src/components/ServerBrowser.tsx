@@ -76,6 +76,8 @@ const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
 const COLS = 4;
 const GAP = 8;
 const PAGER_SPACE = 34;
+const BODY_PAD = 24; // top + bottom padding of the list area
+const STRIP_CLOSED = 38; // closed Saved & recent bar + its gap
 
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");
@@ -108,22 +110,29 @@ export function ServerBrowser(p: Props) {
     return list;
   }, [p.servers, p.filters, p.sortMode, friendsByJob]);
 
-  // As many whole tiles as fit (4 per row); recomputed when the space changes.
-  const gridRef = useRef<HTMLDivElement>(null);
+  const watched = [
+    ...p.saved.map((w) => ({ ...w, kind: "saved" as const })),
+    ...p.recent.filter((r) => !savedIds.has(r.jobId)).map((w) => ({ ...w, kind: "recent" as const })),
+  ];
+
+  // As many whole tiles as fit (4 per row) in the full list area. Opening
+  // Saved & recent pushes the tiles down, and Activity floats over them;
+  // neither changes how many are on a page.
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState(3);
+  const hasStrip = watched.length > 0 || !!(p.friends && p.loadedPlace);
   useEffect(() => {
-    const el = gridRef.current;
+    const el = bodyRef.current;
     if (!el) return;
     const measure = () => {
-      const covered = Math.max(0, p.bottomInset - 12);
-      const h = el.clientHeight - PAGER_SPACE - covered;
+      const h = el.clientHeight - BODY_PAD - (hasStrip ? STRIP_CLOSED : 0) - PAGER_SPACE;
       setRows(Math.max(1, Math.floor((h + GAP) / (TILE_HEIGHT + GAP))));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [p.bottomInset]);
+  }, [hasStrip]);
   const perPage = rows * COLS;
 
   const [page, setPage] = useState(0);
@@ -167,10 +176,6 @@ export function ServerBrowser(p: Props) {
     p.onJoin(place, id);
   }
 
-  const watched = [
-    ...p.saved.map((w) => ({ ...w, kind: "saved" as const })),
-    ...p.recent.filter((r) => !savedIds.has(r.jobId)).map((w) => ({ ...w, kind: "recent" as const })),
-  ];
 
   const setFilter = (k: keyof Filters) => p.setFilters({ ...p.filters, [k]: !p.filters[k] });
 
@@ -299,7 +304,8 @@ export function ServerBrowser(p: Props) {
 
       {/* Below the header: a capped strip for friends / saved & recent, and
           a grid that always shows a whole page (4 x 5) without scrolling. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3 pt-3">
+      <div ref={bodyRef} className="relative min-h-0 flex-1">
+      <div className="flex h-full flex-col gap-2 overflow-y-auto px-4 pb-3 pt-3">
         {(watched.length > 0 || (p.friends && p.loadedPlace)) && (
           <div className="max-h-[38%] shrink-0 overflow-hidden rounded-lg border border-line">
             <button
@@ -406,9 +412,9 @@ export function ServerBrowser(p: Props) {
         )}
 
         {/* Server tiles: as many whole tiles as fit, no scrolling */}
-        <div ref={gridRef} className="relative min-h-0 flex-1">
+        <div className="relative shrink-0">
           {pageItems.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-md border border-dashed border-line text-center text-xs text-muted">
+            <div className="flex h-60 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-line text-center text-xs text-muted">
               <ServerIcon width={18} height={18} />
               <p>
                 {!p.loadedPlace
@@ -440,28 +446,29 @@ export function ServerBrowser(p: Props) {
             </div>
           )}
 
-          {/* Pages: a small pill over the grid */}
-          {p.servers.length > 0 && (
-            <div
-              style={{ bottom: Math.max(6, p.bottomInset - 12 + 8) }}
-              className="absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-bg/85 px-1 py-0.5 text-[11px] text-muted opacity-80 shadow-lg backdrop-blur transition-opacity hover:opacity-100">
-              <button className="icon-btn size-6 rounded-full" title="Previous page" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
-                <ChevronIcon width={13} height={13} className="rotate-90" />
-              </button>
-              <span className="min-w-14 text-center">
-                {page + 1} / {pageCount}
-              </span>
-              <button
-                className="icon-btn size-6 rounded-full"
-                title="Next page"
-                disabled={!canNext || p.cooldownLeft > 0}
-                onClick={() => void next()}
-              >
-                <ChevronIcon width={13} height={13} className="-rotate-90" />
-              </button>
-            </div>
-          )}
         </div>
+      </div>
+          {/* Pages: a small pill over the grid */}
+        {p.servers.length > 0 && (
+          <div
+            style={{ bottom: p.bottomInset + 8 }}
+            className="absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-bg/85 px-1 py-0.5 text-[11px] text-muted opacity-80 shadow-lg backdrop-blur transition-opacity hover:opacity-100">
+            <button className="icon-btn size-6 rounded-full" title="Previous page" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
+              <ChevronIcon width={13} height={13} className="rotate-90" />
+            </button>
+            <span className="min-w-14 text-center">
+              {page + 1} / {pageCount}
+            </span>
+            <button
+              className="icon-btn size-6 rounded-full"
+              title="Next page"
+              disabled={!canNext || p.cooldownLeft > 0}
+              onClick={() => void next()}
+            >
+              <ChevronIcon width={13} height={13} className="-rotate-90" />
+            </button>
+          </div>
+        )}
       </div>
 
       {openServer && p.loadedPlace && (

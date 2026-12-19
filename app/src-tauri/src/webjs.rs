@@ -24,6 +24,24 @@ pub const IDENTITY_JS: &str = r#"(async () => {
   return u && u.id ? { id: u.id, name: u.name || "", displayName: u.displayName || "" } : null;
 })()"#;
 
+/// A one-time login ticket for launching Roblox as this page's account.
+/// roblox.com makes it from the page's own session; the cookie stays there.
+pub const TICKET_JS: &str = r#"(async () => {
+  let token = "";
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch("https://auth.roblox.com/v1/authentication-ticket", {
+      method: "POST", credentials: "include",
+      headers: { "content-type": "application/json", "x-csrf-token": token, "RBXAuthenticationNegotiation": "1" },
+      body: "{}" });
+    if (r.status === 403 && r.headers.get("x-csrf-token")) { token = r.headers.get("x-csrf-token"); continue; }
+    if (r.status === 401) throw new Error("not signed in");
+    const t = r.headers.get("rbx-authentication-ticket");
+    if (!t) throw new Error("no ticket (" + r.status + ")");
+    return t;
+  }
+  throw new Error("ticket request refused");
+})()"#;
+
 /// Friends of the logged-in user who are in a game right now.
 pub const FRIENDS_JS: &str = r#"(async () => {
   const meRes = await fetch("https://users.roblox.com/v1/users/authenticated", { credentials: "include" });
