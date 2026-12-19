@@ -302,7 +302,7 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             <Logo width={34} height={34} />
             <div className="leading-tight">
               <div className="text-base font-semibold">Irish</div>
-              <div className="text-xs text-faint">Roblox account and server hub · version 0.1.0</div>
+              <div className="text-xs text-faint">Roblox account and server hub · version {__APP_VERSION__}</div>
             </div>
           </div>
 
