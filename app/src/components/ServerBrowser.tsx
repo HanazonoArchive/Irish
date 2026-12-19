@@ -73,7 +73,7 @@ type Props = {
 const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
 const COLS = 4;
 const GAP = 8;
-const PAGER_SPACE = 40;
+const PAGER_SPACE = 34;
 
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");

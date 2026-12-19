@@ -3,7 +3,7 @@ import { GRADE_BADGE, type ServerView } from "../lib/serverInfo";
 import { BookmarkIcon, CopyIcon, PlayIcon } from "./icons";
 
 /** Fixed height so the grid can work out how many fit. */
-export const TILE_HEIGHT = 204;
+export const TILE_HEIGHT = 190;
 
 const CHIP_TONE = {
   plain: "",
@@ -55,7 +55,7 @@ export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin,
       } ${gone ? "opacity-50 grayscale" : ""}`}
     >
       {/* header */}
-      <div className="dots flex h-[68px] shrink-0 flex-col justify-between border-b border-line p-2.5">
+      <div className="dots flex h-[58px] shrink-0 flex-col justify-between border-b border-line px-2.5 py-2">
         <div className="flex flex-wrap gap-1">
           {v.chips.map((c) => (
             <span key={c.text} className={`srv-chip ${CHIP_TONE[c.tone]}`}>
@@ -83,7 +83,7 @@ export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin,
       </div>
 
       {/* body */}
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-2.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-1 px-2.5 py-2">
         <div className="min-w-0">
           <div className="truncate text-[13.5px] font-medium">Server {v.code}</div>
           <div className="truncate text-[11px] text-faint">
