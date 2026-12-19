@@ -16,7 +16,9 @@ export function StatusBar({
   onTogglePanel: () => void;
   lastLog?: string;
 }) {
-  const lockOk = status?.lock.startsWith("held");
+  const lock = status?.lock;
+  const lockOk = lock?.state === "held" || lock?.state === "elsewhere";
+  const lockText = !lock ? "…" : lock.state === "held" ? "held" : lock.state === "elsewhere" ? "other app" : lock.state;
   return (
     <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line px-3 text-[11px] text-muted">
       <button
@@ -28,8 +30,8 @@ export function StatusBar({
       </button>
       {!panelOpen && lastLog && <span className="min-w-0 truncate text-faint">{lastLog}</span>}
       <span className="flex-1" />
-      <span title={status?.lock}>
-        Lock <span className={lockOk ? "text-good" : "text-bad"}>{status ? status.lock.split(":")[0] : "…"}</span>
+      <span title={lock?.detail}>
+        Multi-instance <span className={lockOk ? "text-good" : lock?.state === "waiting" ? "text-warn" : "text-bad"}>{lockText}</span>
       </span>
       <button className="hover:text-ink" title="Show running Roblox clients" onClick={onClients}>
         Clients <span className="text-ink">{clientCount}</span>

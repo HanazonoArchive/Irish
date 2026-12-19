@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { api } from "../lib/api";
 import { Logo } from "./icons";
+import { MultiInstance } from "./MultiInstance";
 import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type Settings, type ThemeId } from "../lib/settings";
 
 type Props = {
@@ -100,6 +101,10 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             value={s.showPromptTab}
             onChange={(v) => set("showPromptTab", v)}
           />
+        </Group>
+
+        <Group title="Multi-instance">
+          <MultiInstance />
         </Group>
 
         <Group title="Servers">

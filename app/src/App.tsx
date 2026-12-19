@@ -352,9 +352,10 @@ export default function App() {
       listen<[string, boolean]>("launched", ({ payload: [id, ok] }) => {
         clearTimeout(promptTimers.current.get(id));
         promptTimers.current.delete(id);
+        // Failures arrive as their own message, with the reason.
         if (ok) log("Roblox launched", "ok", id);
-        else log("Windows could not open Roblox", "error", id);
       }),
+      listen<[string, string, "info" | "ok" | "error"]>("multi-log", ({ payload: [id, text, level] }) => log(text, level, id)),
     ];
     return () => subs.forEach((s) => void s.then((f) => f()));
   }, [log, refreshAccounts]);

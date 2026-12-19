@@ -10,13 +10,16 @@
 mod accounts;
 mod launcher;
 mod memory;
+mod multi;
 mod taskbar;
 mod webjs;
 
 use accounts::{Account, Store};
 use rbx_core::clients;
 use rbx_core::games::{self, GameInfo};
-use rbx_core::instance::{running_clients, LockState, MultiInstanceGuard};
+use multi::{MultiConfig, Route};
+use rbx_core::instance::{running_clients, Holder, LockReport, LockState, Method};
+use rbx_core::player::{self, LauncherInfo};
 use rbx_core::launch;
 use rbx_core::servers::{self, ServerCheck, ServerError, ServerPage};
 use serde::{Deserialize, Serialize};
@@ -32,9 +35,10 @@ const HOME_URL: &str = "https://www.roblox.com/home";
 const LOGIN_URL: &str = "https://www.roblox.com/login";
 
 struct AppState {
-    lock_status: String,
-    // Kept alive for the whole app; dropping it releases the lock.
-    _guard: Option<MultiInstanceGuard>,
+    /// Owns the multi-instance lock on its own thread for the whole app.
+    holder: Holder,
+    multi: Mutex<MultiConfig>,
+    multi_path: std::path::PathBuf,
     http: rbx_core::reqwest::Client,
     view: Mutex<ViewState>,
     clients: Mutex<ClientOwners>,
@@ -129,7 +133,16 @@ struct Bounds {
 
 #[derive(Serialize)]
 struct Status {
-    lock: String,
+    lock: LockReport,
+    clients: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MultiInfo {
+    lock: LockReport,
+    config: MultiConfig,
+    launcher: LauncherInfo,
     clients: usize,
 }
 
@@ -211,11 +224,9 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
             if launch::is_player_uri(url.scheme()) {
                 // Hand the launch URI to Windows. Never log or store it:
                 // it carries a short-lived login ticket.
-                let ok = open::that_detached(url.as_str()).is_ok();
-                if ok {
-                    emit_app.state::<AppState>().clients.lock().unwrap().pending.push((account.clone(), unix_now()));
+                if let Err(e) = launch_uri(&emit_app, &account, url.as_str()) {
+                    let _ = emit_app.emit_to("main", "launch-failed", (account.clone(), e));
                 }
-                let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
                 return false;
             }
             true
@@ -244,11 +255,9 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
             });
             return;
         }
-        let ok = open::that_detached(&uri).is_ok();
-        if ok {
-            emit_app.state::<AppState>().clients.lock().unwrap().pending.push((account.clone(), unix_now()));
+        if let Err(e) = launch_uri(&emit_app, &account, &uri) {
+            let _ = emit_app.emit_to("main", "launch-failed", (account.clone(), e));
         }
-        let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
     });
     Ok((w, true))
 }
@@ -361,6 +370,7 @@ async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str
             return Err("bad Job ID".into());
         }
     }
+    lock_allows_launch(app)?;
     let ticket = get_ticket(app, id).await.map_err(|e| format!("couldn't get a login ticket: {e}"))?;
     let ticket = ticket.as_str();
     let now = std::time::SystemTime::now()
@@ -369,16 +379,145 @@ async fn launch_as(app: &AppHandle, id: &str, place_id: u64, job_id: Option<&str
         .unwrap_or(0);
     let tracker = 100_000_000_000 + (now as u64 % 899_999_999_999);
     let uri = launch::player_uri(ticket, place_id, job_id, tracker, now);
-    let ok = open::that_detached(&uri).is_ok();
+    launch_uri(app, id, &uri)
+}
+
+/// Without the lock a second client hands its join to the running one,
+/// which would put the wrong account in the server. Stop before that.
+fn lock_allows_launch(app: &AppHandle) -> Result<(), String> {
+    let lock = app.state::<AppState>().holder.report();
+    if matches!(lock.state, LockState::Waiting | LockState::Failed) && running_clients() > 0 {
+        return Err(format!(
+            "{} A Roblox client is already running, so a second one would close itself. Close every Roblox client first.",
+            lock.detail
+        ));
+    }
+    Ok(())
+}
+
+/// Start Roblox with a `roblox-player:` link for this account, then watch
+/// that a client really appears. Never log or store the link: it carries a
+/// short-lived login ticket.
+fn launch_uri(app: &AppHandle, id: &str, uri: &str) -> Result<(), String> {
+    lock_allows_launch(app)?;
+    let state = app.state::<AppState>();
+    let before: Vec<u32> = clients::list_processes().iter().map(|c| c.pid).collect();
+    let route = state.multi.lock().unwrap().route;
+    let result = start_client(route, uri);
+    let ok = result.is_ok();
     if ok {
-        app.state::<AppState>().clients.lock().unwrap().pending.push((id.to_string(), unix_now()));
+        state.clients.lock().unwrap().pending.push((id.to_string(), unix_now()));
+        watch_launch(app.clone(), id.to_string(), before);
     }
     let _ = app.emit_to("main", "launched", (id.to_string(), ok));
-    if ok {
-        Ok(())
-    } else {
-        Err("Windows could not open Roblox".into())
+    result
+}
+
+/// Open the link the chosen way: through the launcher, or by starting the
+/// client directly.
+fn start_client(route: Route, uri: &str) -> Result<(), String> {
+    let direct = || -> Result<(), String> {
+        let info = player::detect();
+        let client = info.client.ok_or("Couldn't find RobloxPlayerBeta.exe in the Roblox, Bloxstrap or Fishstrap folders.")?;
+        player::launch_direct(std::path::Path::new(&client), uri)
+            .map(|_| ())
+            .map_err(|e| format!("Couldn't start {client}: {e}"))
+    };
+    match route {
+        Route::Direct => direct(),
+        Route::Launcher => open::that_detached(uri).map_err(|_| "Windows could not open Roblox".to_string()),
+        Route::Auto => open::that_detached(uri).or_else(|_| direct()),
     }
+}
+
+fn multi_log(app: &AppHandle, id: &str, text: String, level: &str) {
+    let _ = app.emit_to("main", "multi-log", (id.to_string(), text, level.to_string()));
+}
+
+/// Watch a launch for 40 s. If the new client closes itself before it ever
+/// shows a window while others are running, the lock didn't stop Roblox's
+/// single-instance check: note it, and in Auto move to the next method.
+fn watch_launch(app: AppHandle, id: String, before: Vec<u32>) {
+    tauri::async_runtime::spawn(async move {
+        // pid → did it ever show a window
+        let mut seen: HashMap<u32, bool> = HashMap::new();
+        for _ in 0..40 {
+            sleep_ms(1000).await;
+            let now: Vec<u32> = clients::list_processes().iter().map(|c| c.pid).collect();
+            for &pid in now.iter().filter(|p| !before.contains(p)) {
+                let shown = clients::window_state(pid) != clients::WindowState::None;
+                *seen.entry(pid).or_default() |= shown;
+            }
+            // A new client is up with a window: all good.
+            if now.iter().any(|p| seen.get(p) == Some(&true)) {
+                return;
+            }
+        }
+        let alive: Vec<u32> = clients::list_processes().iter().map(|c| c.pid).collect();
+        if seen.keys().any(|p| alive.contains(p)) {
+            return; // still starting (slow PC or an update)
+        }
+        let state = app.state::<AppState>();
+        let route = state.multi.lock().unwrap().route;
+        if seen.is_empty() {
+            let hint = if route == Route::Direct {
+                "Roblox may need an update: open it once normally."
+            } else {
+                "If this keeps happening, set Settings → Multi-instance → Start Roblox to Direct."
+            };
+            multi_log(&app, &id, format!("No Roblox client appeared within 40 s. {hint}"), "error");
+            return;
+        }
+        if seen.values().any(|w| *w) {
+            multi_log(
+                &app,
+                &id,
+                "The new client opened and closed. That's usually a login or join error, not the multi-instance lock.".into(),
+                "error",
+            );
+            return;
+        }
+        let others_running = alive.iter().any(|p| before.contains(p));
+        if !others_running {
+            multi_log(&app, &id, "The new client closed before it opened a window.".into(), "error");
+            return;
+        }
+        lock_failed(&app, &id);
+    });
+}
+
+fn lock_failed(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let report = state.holder.report();
+    let text = match (report.state, report.method) {
+        (LockState::Held, Some(m)) => {
+            let mut cfg = state.multi.lock().unwrap();
+            if cfg.method.is_none() {
+                cfg.demote(m);
+                cfg.save(&state.multi_path);
+                let order = cfg.order();
+                let next = order.first().copied().unwrap_or(m);
+                state.holder.set_order(order);
+                format!(
+                    "Roblox closed the new client before it opened: the {} lock didn't stop its single-instance check. \
+                     Irish switches to {} once every Roblox client is closed.",
+                    m.label(),
+                    next.label()
+                )
+            } else {
+                format!(
+                    "Roblox closed the new client before it opened: the {} lock didn't stop its single-instance check. \
+                     Try another method in Settings → Multi-instance, or set it to Auto.",
+                    m.label()
+                )
+            }
+        }
+        (LockState::Elsewhere, _) => "Roblox closed the new client before it opened. Another program owns the lock and it \
+             didn't work: close it (Fishstrap or Bloxstrap with multi-instance on, MultiBloxy…) so Irish can hold the lock."
+            .into(),
+        _ => format!("Roblox closed the new client before it opened. {}", report.detail),
+    };
+    multi_log(app, id, text, "error");
 }
 
 fn close_view(app: &AppHandle, state: &AppState, id: &str) {
@@ -411,7 +550,43 @@ async fn delete_profile(app: &AppHandle, id: &str) -> Result<(), String> {
 #[tauri::command]
 async fn status(webview: Webview, state: State<'_, AppState>) -> Result<Status, String> {
     require_main(&webview)?;
-    Ok(Status { lock: state.lock_status.clone(), clients: running_clients() })
+    Ok(Status { lock: state.holder.report(), clients: running_clients() })
+}
+
+#[tauri::command]
+async fn multi_info(webview: Webview, state: State<'_, AppState>) -> Result<MultiInfo, String> {
+    require_main(&webview)?;
+    Ok(MultiInfo {
+        lock: state.holder.report(),
+        config: state.multi.lock().unwrap().clone(),
+        launcher: player::detect(),
+        clients: running_clients(),
+    })
+}
+
+/// `method`: a fixed method, or null for Auto.
+#[tauri::command]
+async fn set_multi(
+    webview: Webview,
+    state: State<'_, AppState>,
+    method: Option<Method>,
+    route: Route,
+    reset_failed: Option<bool>,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    let order = {
+        let mut cfg = state.multi.lock().unwrap();
+        cfg.method = method;
+        cfg.route = route;
+        if reset_failed == Some(true) {
+            cfg.demoted.clear();
+        }
+        cfg.save(&state.multi_path);
+        cfg.order()
+    };
+    state.holder.set_order(order);
+    state.holder.retry();
+    Ok(())
 }
 
 // ---------------------------------------------------------------- accounts
@@ -974,26 +1149,17 @@ async fn open_link(webview: Webview, url: String) -> Result<(), String> {
 }
 
 fn main() {
-    // Take the lock on the main thread, before anything else, and keep it.
-    let before = running_clients();
-    let (guard, lock_status) = match MultiInstanceGuard::acquire() {
-        Ok(g) => {
-            let s = match g.state {
-                LockState::Held => "held".to_string(),
-                LockState::AlreadyTaken => format!(
-                    "taken: something created the lock first ({before} Roblox client(s) running). \
-                     Close all Roblox clients and restart Irish."
-                ),
-            };
-            (Some(g), s)
-        }
-        Err(e) => (None, format!("unavailable: {e}")),
-    };
+    // Take the lock before anything else, so it is in place before any
+    // client starts. The holder keeps it on its own thread.
+    let multi_path = multi::config_path("dev.hanazono.irish");
+    let multi_cfg = MultiConfig::load(&multi_path);
+    let holder = Holder::start(multi_cfg.order());
 
     tauri::Builder::default()
         .manage(AppState {
-            lock_status,
-            _guard: guard,
+            holder,
+            multi: Mutex::new(multi_cfg),
+            multi_path,
             http: servers::client(),
             view: Mutex::new(ViewState::default()),
             clients: Mutex::new(ClientOwners::default()),
@@ -1010,6 +1176,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            multi_info,
+            set_multi,
             list_accounts,
             begin_sign_in,
             cancel_sign_in,

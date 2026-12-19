@@ -20,7 +20,26 @@ export type ServerCheck =
   | { id: string; status: "gone" }
   | { id: string; status: "unknown" };
 
-export type Status = { lock: string; clients: number };
+export type LockMethod = "standard" | "event-as-mutex" | "mutex-only";
+export type LockState = "held" | "elsewhere" | "waiting" | "failed" | "unsupported";
+export type LockReport = {
+  state: LockState;
+  method?: LockMethod | null;
+  detail: string;
+  tried: [LockMethod, string][];
+  order: LockMethod[];
+  pending?: LockMethod[] | null;
+};
+export type Status = { lock: LockReport; clients: number };
+
+export type LaunchRoute = "auto" | "launcher" | "direct";
+export type LauncherKind = "official" | "bloxstrap" | "fishstrap" | "other" | "none";
+export type MultiInfo = {
+  lock: LockReport;
+  config: { method?: LockMethod | null; route: LaunchRoute; demoted: LockMethod[] };
+  launcher: { kind: LauncherKind; command?: string | null; client?: string | null };
+  clients: number;
+};
 
 export type Account = {
   id: string;
@@ -61,6 +80,9 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 
 export const api = {
   status: () => invoke<Status>("status"),
+  multiInfo: () => invoke<MultiInfo>("multi_info"),
+  setMulti: (method: LockMethod | null, route: LaunchRoute, resetFailed = false) =>
+    invoke<void>("set_multi", { method, route, resetFailed }),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   beginSignIn: () => invoke<string>("begin_sign_in"),
   cancelSignIn: (id: string) => invoke<void>("cancel_sign_in", { id }),
