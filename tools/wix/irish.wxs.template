@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*"
+           Name="{{PRODUCT_NAME}}"
+           Language="1033"
+           Version="{{VERSION}}"
+           Manufacturer="{{MANUFACTURER}}"
+           UpgradeCode="{{UPGRADE_CODE}}">
+
+    <Package InstallerVersion="405"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="{{DESCRIPTION}}"
+             Comments="{{DESCRIPTION}}" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="IrishIcon.ico" SourceFile="icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IrishIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="{{REPO_URL}}" />
+    <Property Id="ARPHELPLINK" Value="{{REPO_URL}}" />
+
+    <util:CloseApplication Id="CloseIrishApp"
+                           Target="Irish.exe"
+                           Description="Irish is currently running. Setup will close it to continue."
+                           CloseMessage="yes"
+                           PromptToContinue="yes"
+                           RebootPrompt="no"
+                           Timeout="5" />
+
+    <!-- Detect whether Microsoft Edge WebView2 Runtime is already installed -->
+    <Property Id="WVRT_HKLM32">
+      <RegistrySearch Id="WvrtHklm32"
+                      Root="HKLM"
+                      Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv"
+                      Type="raw"
+                      Win64="no" />
+    </Property>
+    <Property Id="WVRT_HKLM64">
+      <RegistrySearch Id="WvrtHklm64"
+                      Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv"
+                      Type="raw"
+                      Win64="yes" />
+    </Property>
+    <Property Id="WVRT_HKCU">
+      <RegistrySearch Id="WvrtHkcu"
+                      Root="HKCU"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv"
+                      Type="raw" />
+    </Property>
+
+{{WEBVIEW2_BLOCK}}
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="{{PRODUCT_NAME}}" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="{{PRODUCT_NAME}}" />
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="B5C1E2A4-91D3-4B7E-A28F-1C4E7D903F11" Win64="yes">
+        <File Id="IrishExe" Name="Irish.exe" Source="Irish.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="WebView2LoaderDll" Guid="C8D4F3B2-6A12-4E8B-9C4D-2F7A8E104B22" Win64="yes">
+        <File Id="WebView2Loader" Name="WebView2Loader.dll" Source="WebView2Loader.dll" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="D1E5A4C3-7B23-4F9C-8D5E-3A8B9F215C33" Win64="yes">
+        <Shortcut Id="StartMenuIrishShortcut"
+                  Name="{{PRODUCT_NAME}}"
+                  Description="{{DESCRIPTION}}"
+                  Target="[INSTALLFOLDER]Irish.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="IrishIcon.ico" />
+        <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\HanazonoArchive\Irish"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="E2F6B5D4-8C34-4A0D-9E6F-4B9C0A326D44" Win64="yes">
+        <Shortcut Id="DesktopIrishShortcut"
+                  Name="{{PRODUCT_NAME}}"
+                  Description="{{DESCRIPTION}}"
+                  Target="[INSTALLFOLDER]Irish.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="IrishIcon.ico" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\HanazonoArchive\Irish"
+                       Name="DesktopShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="{{PRODUCT_NAME}}" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="WebView2LoaderDll" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch {{PRODUCT_NAME}}" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#IrishExe]" />
+    <CustomAction Id="LaunchIrish" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
+
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchIrish">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed</Publish>
+    </UI>
+  </Product>
+</Wix>

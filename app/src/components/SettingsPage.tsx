@@ -225,6 +225,19 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
               </li>
             </ul>
           </Credit>
+          <Credit label="Research & methods">
+            <ul className="space-y-0.5">
+              <li>
+                <span className="text-ink">Multi-instance locks:</span> MultiBlox &amp; RIFT (Standard mutex + event),
+                MultiBloxy (Event as mutex), Fishstrap &amp; Roblox Account Manager (Mutex only)
+              </li>
+              <li>
+                <span className="text-ink">Launchers &amp; Windows APIs:</span> Bloxstrap &amp; Fishstrap launcher
+                handling, Roblox authentication tickets, Microsoft Edge WebView2 COM, Windows DWM thumbnails &amp;{" "}
+                <code className="font-mono text-[11px]">ITaskbarList</code>
+              </li>
+            </ul>
+          </Credit>
           <Credit label="Built with">
             <Link url="https://tauri.app/" text="Tauri" />, Rust, React, Tailwind CSS, Vite and the{" "}
             <Link url="https://vercel.com/font" text="Geist" /> font.
