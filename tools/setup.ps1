@@ -7,6 +7,13 @@ $ProgressPreference = "SilentlyContinue"   # makes downloads much faster in Wind
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Root = Split-Path -Parent $PSScriptRoot
+if ($Root -match " ") {
+    Write-Host "This project is in a folder whose path has a space:" -ForegroundColor Red
+    Write-Host "  $Root"
+    Write-Host "The portable GCC cannot link from there. Move the project to a path with no spaces,"
+    Write-Host "for example C:\dev\rbx-hub, then run setup.cmd again."
+    exit 1
+}
 $Tc = Join-Path $Root ".toolchain"
 $env:RUSTUP_HOME = Join-Path $Tc "rustup"
 $env:CARGO_HOME = Join-Path $Tc "cargo"

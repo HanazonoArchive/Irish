@@ -23,6 +23,7 @@ spikes/accounts-app/        spikes 2 + 3: small Tauri app
 
 Rust is installed **inside this project only**, in a hidden `.toolchain\` folder. Nothing goes on your PATH or into Program Files.
 
+0. Put the project in a folder **with no spaces in its path**, e.g. `C:\dev\rbx-hub`. The portable GCC can't link from paths like `C:\Users\Hanazono Archive\...`.
 1. Double-click **`setup.cmd`**. It downloads Rust (~300 MB) and a portable GCC (~250 MB) into `.toolchain\`. Takes a few minutes.
 2. Use the `run-*.cmd` files below, or `rcargo.cmd` in place of `cargo` (e.g. `.\rcargo test`).
 
