@@ -9,6 +9,7 @@
 
 mod accounts;
 mod launcher;
+mod memory;
 mod webjs;
 
 use accounts::{Account, Store};
@@ -36,6 +37,45 @@ struct AppState {
     http: rbx_core::reqwest::Client,
     view: Mutex<ViewState>,
     clients: Mutex<ClientOwners>,
+    /// When each account page was last used (see memory.rs).
+    last_used: Mutex<HashMap<String, std::time::Instant>>,
+}
+
+fn touch(app: &AppHandle, id: &str) {
+    app.state::<AppState>()
+        .last_used
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), std::time::Instant::now());
+}
+
+/// Close hidden account pages that haven't been used for a while.
+fn start_idle_closer(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            sleep_ms(30_000).await;
+            let state = app.state::<AppState>();
+            let store = app.state::<Store>();
+            let visible = state.view.lock().unwrap().visible.clone();
+            let now = std::time::Instant::now();
+            for (label, w) in app.webviews() {
+                let Some(id) = label.strip_prefix(ACCOUNT_PREFIX) else { continue };
+                if visible.as_deref() == Some(id) {
+                    touch(&app, id);
+                    continue;
+                }
+                // A sign-in in progress isn't a saved account yet: leave it.
+                if store.get(id).is_none() {
+                    continue;
+                }
+                let last = state.last_used.lock().unwrap().get(id).copied();
+                if last.map_or(true, |t| now.duration_since(t) > memory::IDLE_CLOSE) {
+                    let _ = w.close();
+                    state.last_used.lock().unwrap().remove(id);
+                }
+            }
+        }
+    });
 }
 
 /// Which account each running client belongs to. A client is matched to
@@ -149,6 +189,7 @@ fn apply_bounds(w: &Webview, b: Bounds) -> tauri::Result<()> {
 /// The bool is true when it was created by this call.
 fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool), String> {
     let label = label_for(id);
+    touch(app, id);
     if let Some(w) = app.get_webview(&label) {
         return Ok((w, false));
     }
@@ -178,6 +219,7 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(|e| e.to_string())?;
     w.hide().map_err(|e| e.to_string())?;
+    memory::set_low_memory(&w, true);
 
     // Roblox often launches from a frame, which shows WebView2's own
     // "open this app?" prompt instead of a navigation: answer it here.
@@ -501,11 +543,13 @@ async fn show_account(
     for (label, w) in app.webviews() {
         if label.starts_with(ACCOUNT_PREFIX) && label != target.label() {
             let _ = w.hide();
+            memory::set_low_memory(&w, true);
         }
     }
     if let Some(b) = bounds {
         apply_bounds(&target, b).map_err(|e| e.to_string())?;
     }
+    memory::set_low_memory(&target, false);
     target.show().map_err(|e| e.to_string())?;
     let _ = target.set_focus();
     Ok(())
@@ -518,6 +562,7 @@ async fn hide_accounts(webview: Webview, app: AppHandle, state: State<'_, AppSta
     for (label, w) in app.webviews() {
         if label.starts_with(ACCOUNT_PREFIX) {
             let _ = w.hide();
+            memory::set_low_memory(&w, true);
         }
     }
     Ok(())
@@ -795,11 +840,13 @@ fn main() {
             http: servers::client(),
             view: Mutex::new(ViewState::default()),
             clients: Mutex::new(ClientOwners::default()),
+            last_used: Mutex::new(HashMap::new()),
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
             let root = app.path().app_local_data_dir()?;
             app.manage(Store::new(&root)?);
+            start_idle_closer(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
