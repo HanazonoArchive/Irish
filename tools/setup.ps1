@@ -82,6 +82,9 @@ if (Test-Path $node) {
     Rename-Item (Join-Path $Tc "node-$v-win-x64") "node"
 }
 
+# Link only Irish's own Windows manifest (see fix-manifest.ps1).
+& (Join-Path $PSScriptRoot "fix-manifest.ps1")
+
 # Check
 $env:Path = "$($env:CARGO_HOME)\bin;$Tc\mingw64\bin;$Tc\node;$env:Path"
 Write-Host ""

@@ -21,4 +21,8 @@ if not exist "%IRISH_ROOT%\.toolchain\node\node.exe" (
   exit /b 1
 )
 set "PATH=%CARGO_HOME%\bin;%IRISH_ROOT%\.toolchain\mingw64\bin;%IRISH_ROOT%\.toolchain\node;%PATH%"
+rem Only Irish's own Windows manifest gets linked (see tools\fix-manifest.ps1).
+if not exist "%IRISH_ROOT%\.toolchain\mingw64\.irish-no-default-manifest" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fix-manifest.ps1" || exit /b 1
+)
 exit /b 0
