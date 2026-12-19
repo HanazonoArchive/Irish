@@ -3,18 +3,6 @@
 version = 4
 
 [[package]]
-name = "accounts-app"
-version = "0.1.0"
-dependencies = [
- "open",
- "rbx-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1449,6 +1437,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
+name = "irish"
+version = "0.1.0"
+dependencies = [
+ "open",
+ "rbx-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2370,6 +2370,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "thiserror 1.0.69",
+ "tokio",
  "windows-sys 0.59.0",
 ]
 

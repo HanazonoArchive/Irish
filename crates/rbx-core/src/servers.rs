@@ -46,9 +46,10 @@ pub fn client() -> reqwest::Client {
         .expect("static client config")
 }
 
-pub fn servers_url(place_id: u64, cursor: Option<&str>) -> String {
-    let mut url =
-        format!("{API}/{place_id}/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100");
+pub fn servers_url(place_id: u64, cursor: Option<&str>, exclude_full: bool) -> String {
+    let mut url = format!(
+        "{API}/{place_id}/servers/Public?sortOrder=Desc&excludeFullGames={exclude_full}&limit=100"
+    );
     if let Some(c) = cursor.filter(|c| !c.is_empty()) {
         url.push_str("&cursor=");
         // Cursors are base64-like; encode the characters that matter in a query.
@@ -71,11 +72,96 @@ pub async fn public_servers(
     place_id: u64,
     cursor: Option<&str>,
 ) -> Result<ServerPage, ServerError> {
-    let res = client.get(servers_url(place_id, cursor)).send().await?;
+    fetch_page(client, place_id, cursor, true).await
+}
+
+async fn fetch_page(
+    client: &reqwest::Client,
+    place_id: u64,
+    cursor: Option<&str>,
+    exclude_full: bool,
+) -> Result<ServerPage, ServerError> {
+    let res = client.get(servers_url(place_id, cursor, exclude_full)).send().await?;
     if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Err(ServerError::RateLimited);
     }
     Ok(res.error_for_status()?.json().await?)
+}
+
+/// What we know about a watched server after a check.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "status")]
+pub enum ServerStatus {
+    /// Still in the public list (full servers included).
+    Alive { playing: u32, max_players: u32, ping: Option<u32> },
+    /// We read the whole public list and it was not there: the server ended.
+    Gone,
+    /// We stopped before the end of the list (page limit or rate limit).
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerCheck {
+    pub id: String,
+    #[serde(flatten)]
+    pub status: ServerStatus,
+}
+
+/// Check whether these Job IDs are still running by reading the public list,
+/// full servers included, until all are found or the list ends.
+///
+/// Roblox has no public "is this server alive" endpoint, so this is the
+/// cheapest honest check. Big games have thousands of servers; after
+/// `max_pages` pages the ones not yet found are reported as `Unknown`.
+pub async fn check_servers(
+    client: &reqwest::Client,
+    place_id: u64,
+    job_ids: &[String],
+    max_pages: usize,
+) -> Vec<ServerCheck> {
+    let mut pending: Vec<String> = job_ids.to_vec();
+    pending.sort();
+    pending.dedup();
+    let mut out = Vec::with_capacity(pending.len());
+    let mut cursor: Option<String> = None;
+    let mut reached_end = false;
+
+    for page_no in 0..max_pages {
+        if pending.is_empty() {
+            break;
+        }
+        if page_no > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        let page = match fetch_page(client, place_id, cursor.as_deref(), false).await {
+            Ok(p) => p,
+            Err(_) => break,
+        };
+        for s in &page.data {
+            if let Some(i) = pending.iter().position(|id| id.eq_ignore_ascii_case(&s.id)) {
+                out.push(ServerCheck {
+                    id: pending.swap_remove(i),
+                    status: ServerStatus::Alive {
+                        playing: s.playing,
+                        max_players: s.max_players,
+                        ping: s.ping,
+                    },
+                });
+            }
+        }
+        match page.next_page_cursor.filter(|c| !c.is_empty()) {
+            Some(c) => cursor = Some(c),
+            None => {
+                reached_end = true;
+                break;
+            }
+        }
+    }
+
+    let rest = if reached_end { ServerStatus::Gone } else { ServerStatus::Unknown };
+    out.extend(pending.into_iter().map(|id| ServerCheck { id, status: rest.clone() }));
+    out
 }
 
 #[cfg(test)]
@@ -95,7 +181,21 @@ mod tests {
 
     #[test]
     fn encodes_cursor() {
-        let url = servers_url(1, Some("a+b/c="));
+        let url = servers_url(1, Some("a+b/c="), true);
         assert!(url.ends_with("&cursor=a%2Bb%2Fc%3D"));
+        assert!(servers_url(1, None, false).contains("excludeFullGames=false"));
+    }
+
+    #[test]
+    fn status_json_shape() {
+        let c = ServerCheck {
+            id: "x".into(),
+            status: ServerStatus::Alive { playing: 3, max_players: 6, ping: Some(40) },
+        };
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(v["status"], "alive");
+        assert_eq!(v["maxPlayers"], 6);
+        let g = serde_json::to_value(ServerCheck { id: "y".into(), status: ServerStatus::Gone }).unwrap();
+        assert_eq!(g["status"], "gone");
     }
 }

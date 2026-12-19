@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+/* Irish palette: dark night with iris-flower violet, and the iris's gold
+   "beard" used sparingly (the primary account). */
+@theme {
+  --color-bg: #0e0d13;
+  --color-surface: #15131c;
+  --color-surface-2: #1c1925;
+  --color-line: #2a2635;
+  --color-ink: #ecebf2;
+  --color-muted: #9a96a8;
+  --color-faint: #6b6779;
+  --color-iris: #8b6cf6;
+  --color-iris-deep: #6d4fd8;
+  --color-iris-soft: rgb(139 108 246 / 0.14);
+  --color-gold: #f2c14e;
+  --color-good: #22c55e;
+  --color-warn: #eab308;
+  --color-bad: #ef4444;
+
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg text-ink font-sans text-sm antialiased;
+    overflow: hidden;
+  }
+  ::selection {
+    background: var(--color-iris-soft);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-iris);
+    outline-offset: 1px;
+  }
+}
+
+@layer components {
+  .label {
+    @apply font-mono text-[11px] uppercase tracking-[0.12em] text-muted;
+  }
+  .input {
+    @apply min-w-0 rounded-md border border-line bg-bg px-3 py-2 text-ink placeholder:text-faint
+      focus:border-iris focus:outline-none;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-2
+      text-ink transition-colors hover:border-muted disabled:cursor-default disabled:opacity-40
+      disabled:hover:border-line;
+  }
+  .btn-primary {
+    @apply border-iris bg-iris text-white hover:border-iris-deep hover:bg-iris-deep;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-muted hover:border-transparent hover:text-ink;
+  }
+  .icon-btn {
+    @apply inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors
+      hover:bg-surface-2 hover:text-ink;
+  }
+}
