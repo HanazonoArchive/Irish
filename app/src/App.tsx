@@ -148,10 +148,17 @@ export default function App() {
   // ---- running Roblox clients ----
   const nameWindowsRef = useRef(settings.nameWindows);
   nameWindowsRef.current = settings.nameWindows;
+  // null until the user has touched it, so a fresh start changes nothing.
+  const hideTaskbarRef = useRef<boolean | null>(settings.hideTaskbar ? true : null);
   const refreshClients = useCallback(
-    () => api.listClients(nameWindowsRef.current).then(setClients).catch(() => {}),
+    () => api.listClients(nameWindowsRef.current, hideTaskbarRef.current).then(setClients).catch(() => {}),
     [],
   );
+  const setHideTaskbar = (v: boolean) => {
+    hideTaskbarRef.current = v;
+    setSettings({ ...settings, hideTaskbar: v });
+    setTimeout(() => void refreshClients(), 50);
+  };
   useEffect(() => {
     void refreshClients();
     const t = setInterval(refreshClients, 3000);
@@ -162,16 +169,16 @@ export default function App() {
     for (const c of clients) if (c.accountId && m[c.accountId] == null) m[c.accountId] = c.pid;
     return m;
   }, [clients]);
-  const clientAction = async (pid: number, action: "focus" | "minimize" | "close") => {
+  const clientAction = async (pid: number, action: "focus" | "minimize" | "park" | "unpark" | "kill") => {
     try {
       await api.clientAction(pid, action);
-      if (action === "close") log(`Closed Roblox client ${pid}`);
+      if (action === "kill") log(`Ended Roblox client ${pid}`);
     } catch (e) {
       log(errorText(e), "error");
     }
     setTimeout(() => void refreshClients(), 400);
   };
-  const arrangeClients = async (mode: "tile" | "minimize") => {
+  const arrangeClients = async (mode: "tile" | "minimize" | "park" | "unpark") => {
     try {
       await api.arrangeClients(clients.map((c) => c.pid), mode);
     } catch (e) {
@@ -768,6 +775,9 @@ export default function App() {
                 avatars={avatars}
                 nameWindows={settings.nameWindows}
                 setNameWindows={(v) => setSettings({ ...settings, nameWindows: v })}
+                hideTaskbar={settings.hideTaskbar}
+                setHideTaskbar={setHideTaskbar}
+                bottomInset={panelOpen ? panelHeight : 0}
                 onAction={(pid, a) => void clientAction(pid, a)}
                 onArrange={(m) => void arrangeClients(m)}
               />

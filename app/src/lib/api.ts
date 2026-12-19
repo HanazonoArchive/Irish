@@ -54,6 +54,7 @@ export type ClientInfo = {
   startedAt: number;
   memoryMb: number;
   window: "open" | "minimized" | "none";
+  parked: boolean;
 };
 
 export type Bounds = { x: number; y: number; width: number; height: number };
@@ -78,9 +79,14 @@ export const api = {
   gameInfo: (placeId: number) => invoke<GameInfo | null>("game_info", { placeId }),
   avatars: (userIds: number[]) => invoke<Record<string, string>>("avatars", { userIds }),
   friendsInGame: (id: string) => invoke<FriendInGame[]>("friends_in_game", { id }),
-  listClients: (nameWindows: boolean) => invoke<ClientInfo[]>("list_clients", { nameWindows }),
-  clientAction: (pid: number, action: "focus" | "minimize" | "close") => invoke<void>("client_action", { pid, action }),
-  arrangeClients: (pids: number[], mode: "tile" | "minimize") => invoke<void>("clients_arrange", { pids, mode }),
+  listClients: (nameWindows: boolean, hideTaskbar: boolean | null) =>
+    invoke<ClientInfo[]>("list_clients", { nameWindows, hideTaskbar }),
+  clientAction: (pid: number, action: "focus" | "minimize" | "park" | "unpark" | "kill") =>
+    invoke<void>("client_action", { pid, action }),
+  arrangeClients: (pids: number[], mode: "tile" | "minimize" | "park" | "unpark") =>
+    invoke<void>("clients_arrange", { pids, mode }),
+  setThumbnails: (slots: { pid: number; x: number; y: number; w: number; h: number }[]) =>
+    invoke<void>("set_thumbnails", { slots }),
 };
 
 /** What to call an account in the UI. */

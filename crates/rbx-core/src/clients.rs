@@ -65,17 +65,52 @@ pub enum WindowState {
     None,
 }
 
-pub use imp::{close, focus, minimize, place, set_title, window_state, work_area};
+pub use imp::{
+    close, focus, hwnd_of, minimize, park_x, place, set_title, thumb_register, thumb_unregister, thumb_update,
+    window_rect, window_state, work_area,
+};
+
+/// End the client's process (like Task Manager's End task).
+pub fn kill(pid: u32) -> Result<(), String> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    let p = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[p]), true, ProcessRefreshKind::new());
+    let proc_ = sys.process(p).ok_or("That client is no longer running")?;
+    if !proc_.name().eq_ignore_ascii_case(CLIENT_PROCESS) {
+        return Err("Not a Roblox client".into());
+    }
+    if proc_.kill() {
+        Ok(())
+    } else {
+        Err("Windows refused to end that process".into())
+    }
+}
+
+/// Fit a `src_w` x `src_h` picture inside `slot`, centered, keeping its shape.
+pub fn fit(slot: Rect, src_w: i32, src_h: i32) -> Rect {
+    if src_w <= 0 || src_h <= 0 || slot.w <= 0 || slot.h <= 0 {
+        return slot;
+    }
+    let scale = (slot.w as f64 / src_w as f64).min(slot.h as f64 / src_h as f64);
+    let (w, h) = ((src_w as f64 * scale).round() as i32, (src_h as f64 * scale).round() as i32);
+    Rect { x: slot.x + (slot.w - w) / 2, y: slot.y + (slot.h - h) / 2, w, h }
+}
 
 #[cfg(windows)]
 mod imp {
     use super::{Rect, WindowState};
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, SIZE};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+        DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY,
+        DWM_TNP_VISIBLE,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
-        SystemParametersInfoW, GW_OWNER, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
+        EnumWindows, GetSystemMetrics, GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
+        SetWindowTextW, ShowWindow, SystemParametersInfoW, GW_OWNER, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
     };
 
     struct Search {
@@ -166,6 +201,60 @@ mod imp {
         Ok(())
     }
 
+    pub fn hwnd_of(pid: u32) -> Option<isize> {
+        find(pid).map(|h| h as isize)
+    }
+
+    pub fn window_rect(pid: u32) -> Option<Rect> {
+        let h = find(pid)?;
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        (unsafe { GetWindowRect(h, &mut r) } != 0).then(|| Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top })
+    }
+
+    /// An x position just past the right edge of all screens: windows parked
+    /// there keep running (and keep updating their live preview) unseen.
+    pub fn park_x() -> i32 {
+        unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64 }
+    }
+
+    /// Start a live preview of the client's window inside `dest` (Irish's window).
+    pub fn thumb_register(dest: isize, pid: u32) -> Result<isize, String> {
+        let src = find(pid).ok_or("no window")?;
+        let mut id: isize = 0;
+        let hr = unsafe { DwmRegisterThumbnail(dest as HWND, src, &mut id) };
+        if hr < 0 {
+            return Err(format!("preview failed ({hr:#x})"));
+        }
+        Ok(id)
+    }
+
+    /// Place the preview, fitted inside `slot` (Irish window pixels).
+    pub fn thumb_update(id: isize, slot: Rect, visible: bool) -> Result<(), String> {
+        let mut size = SIZE { cx: 0, cy: 0 };
+        unsafe { DwmQueryThumbnailSourceSize(id, &mut size) };
+        let r = super::fit(slot, size.cx, size.cy);
+        let props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: RECT { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h },
+            rcSource: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+            opacity: 255,
+            fVisible: visible as BOOL,
+            fSourceClientAreaOnly: 1,
+        };
+        let hr = unsafe { DwmUpdateThumbnailProperties(id, &props) };
+        if hr < 0 {
+            Err(format!("preview update failed ({hr:#x})"))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn thumb_unregister(id: isize) {
+        unsafe {
+            DwmUnregisterThumbnail(id);
+        }
+    }
+
     /// The primary screen minus the taskbar.
     pub fn work_area() -> Option<Rect> {
         let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -199,6 +288,22 @@ mod imp {
     pub fn work_area() -> Option<Rect> {
         None
     }
+    pub fn hwnd_of(_: u32) -> Option<isize> {
+        None
+    }
+    pub fn window_rect(_: u32) -> Option<Rect> {
+        None
+    }
+    pub fn park_x() -> i32 {
+        100_000
+    }
+    pub fn thumb_register(_: isize, _: u32) -> Result<isize, String> {
+        Err(NO.into())
+    }
+    pub fn thumb_update(_: isize, _: Rect, _: bool) -> Result<(), String> {
+        Err(NO.into())
+    }
+    pub fn thumb_unregister(_: isize) {}
 }
 
 #[cfg(test)]
@@ -216,5 +321,13 @@ mod tests {
         let three = tile_rects(3, area); // 2 x 2 grid, last cell empty
         assert_eq!(three[2], Rect { x: 0, y: 540, w: 960, h: 500 });
         assert_eq!(tile_rects(5, area).len(), 5);
+    }
+
+    #[test]
+    fn fits_keeping_shape() {
+        let slot = Rect { x: 10, y: 20, w: 400, h: 300 };
+        // 16:9 source into 4:3 slot: full width, centered vertically
+        assert_eq!(fit(slot, 1600, 900), Rect { x: 10, y: 57, w: 400, h: 225 });
+        assert_eq!(fit(slot, 0, 0), slot);
     }
 }

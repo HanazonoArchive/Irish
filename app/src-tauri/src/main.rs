@@ -10,6 +10,7 @@
 mod accounts;
 mod launcher;
 mod memory;
+mod taskbar;
 mod webjs;
 
 use accounts::{Account, Store};
@@ -39,6 +40,10 @@ struct AppState {
     clients: Mutex<ClientOwners>,
     /// When each account page was last used (see memory.rs).
     last_used: Mutex<HashMap<String, std::time::Instant>>,
+    /// Live previews shown on the Clients page: pid → DWM thumbnail id.
+    thumbs: Mutex<HashMap<u32, isize>>,
+    /// Clients moved off-screen, with where they were.
+    parked: Mutex<HashMap<u32, clients::Rect>>,
 }
 
 fn touch(app: &AppHandle, id: &str) {
@@ -103,6 +108,7 @@ struct ClientInfo {
     memory_mb: u64,
     /// "open", "minimized" or "none" (no window yet)
     window: &'static str,
+    parked: bool,
 }
 
 #[derive(Default)]
@@ -715,10 +721,32 @@ async fn list_clients(
     webview: Webview,
     state: State<'_, AppState>,
     store: State<'_, Store>,
+    app: AppHandle,
     name_windows: bool,
+    hide_taskbar: Option<bool>,
 ) -> Result<Vec<ClientInfo>, String> {
     require_main(&webview)?;
     let procs = clients::list_processes();
+    {
+        let alive = |pid: &u32| procs.iter().any(|p| p.pid == *pid);
+        state.parked.lock().unwrap().retain(|pid, _| alive(pid));
+        let mut thumbs = state.thumbs.lock().unwrap();
+        let dead: Vec<u32> = thumbs.keys().copied().filter(|p| !alive(p)).collect();
+        for pid in dead {
+            if let Some(id) = thumbs.remove(&pid) {
+                clients::thumb_unregister(id);
+            }
+        }
+    }
+    // Explorer can add a button back (e.g. when a window is restored), so
+    // this is re-applied on every refresh while the option is on.
+    if let Some(hidden) = hide_taskbar {
+        let hwnds: Vec<isize> = procs.iter().filter_map(|p| clients::hwnd_of(p.pid)).collect();
+        if !hwnds.is_empty() {
+            let _ = app.run_on_main_thread(move || taskbar::set_hidden(&hwnds, hidden));
+        }
+    }
+    let parked = state.parked.lock().unwrap().clone();
     let owners = {
         let mut o = state.clients.lock().unwrap();
         o.by_pid.retain(|pid, _| procs.iter().any(|p| p.pid == *pid));
@@ -772,6 +800,7 @@ async fn list_clients(
                     clients::WindowState::Minimized => "minimized",
                     clients::WindowState::None => "none",
                 },
+                parked: parked.contains_key(&p.pid),
             }
         })
         .collect())
@@ -779,22 +808,119 @@ async fn list_clients(
 
 /// focus, minimize or close one client.
 #[tauri::command]
-async fn client_action(webview: Webview, pid: u32, action: String) -> Result<(), String> {
+async fn client_action(webview: Webview, state: State<'_, AppState>, pid: u32, action: String) -> Result<(), String> {
     require_main(&webview)?;
     if !clients::is_client(pid) {
         return Err("That Roblox client is no longer running".into());
     }
     match action.as_str() {
-        "focus" => clients::focus(pid),
+        "focus" => {
+            unpark(&state, pid);
+            clients::focus(pid)
+        }
         "minimize" => clients::minimize(pid),
-        "close" => clients::close(pid),
+        "park" => park(&state, pid),
+        "unpark" => {
+            unpark(&state, pid);
+            Ok(())
+        }
+        // End the process, like Task Manager's End task.
+        "kill" => {
+            state.parked.lock().unwrap().remove(&pid);
+            clients::kill(pid)
+        }
         _ => Err("unknown action".into()),
     }
 }
 
+/// Move a client just off-screen; it keeps running and its preview stays live.
+fn park(state: &AppState, pid: u32) -> Result<(), String> {
+    if state.parked.lock().unwrap().contains_key(&pid) {
+        return Ok(());
+    }
+    // A minimized window has no position worth keeping; give it a normal size.
+    let was = match clients::window_rect(pid) {
+        Some(r) if r.w > 200 && r.h > 150 && r.x > -30000 => r,
+        _ => clients::Rect { x: 100, y: 100, w: 1280, h: 720 },
+    };
+    clients::place(pid, clients::Rect { x: clients::park_x(), y: was.y.max(0), w: was.w, h: was.h })?;
+    state.parked.lock().unwrap().insert(pid, was);
+    Ok(())
+}
+
+fn unpark(state: &AppState, pid: u32) {
+    if let Some(was) = state.parked.lock().unwrap().remove(&pid) {
+        let _ = clients::place(pid, was);
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ThumbSlot {
+    pid: u32,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// Live previews for the Clients page. `slots` are the on-screen boxes in
+/// Irish window pixels; previews not listed are removed.
+#[tauri::command]
+async fn set_thumbnails(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    slots: Vec<ThumbSlot>,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    let dest = main_hwnd(&app)?;
+    let mut thumbs = state.thumbs.lock().unwrap();
+    let wanted: Vec<u32> = slots.iter().map(|s| s.pid).collect();
+    let stale: Vec<u32> = thumbs.keys().copied().filter(|p| !wanted.contains(p)).collect();
+    for pid in stale {
+        if let Some(id) = thumbs.remove(&pid) {
+            clients::thumb_unregister(id);
+        }
+    }
+    for s in slots {
+        let id = match thumbs.get(&s.pid) {
+            Some(id) => *id,
+            None => match clients::thumb_register(dest, s.pid) {
+                Ok(id) => {
+                    thumbs.insert(s.pid, id);
+                    id
+                }
+                Err(_) => continue, // no window yet; try again next time
+            },
+        };
+        let slot = clients::Rect { x: s.x.round() as i32, y: s.y.round() as i32, w: s.w.round() as i32, h: s.h.round() as i32 };
+        if clients::thumb_update(id, slot, true).is_err() {
+            clients::thumb_unregister(id);
+            thumbs.remove(&s.pid);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn main_hwnd(app: &AppHandle) -> Result<isize, String> {
+    let w = app.get_window("main").ok_or("main window missing")?;
+    w.hwnd().map(|h| h.0 as isize).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn main_hwnd(_app: &AppHandle) -> Result<isize, String> {
+    Err("previews only work on Windows".into())
+}
+
 /// Arrange clients in a grid on the main screen, or minimize them all.
 #[tauri::command]
-async fn clients_arrange(webview: Webview, pids: Vec<u32>, mode: String) -> Result<(), String> {
+async fn clients_arrange(
+    webview: Webview,
+    state: State<'_, AppState>,
+    pids: Vec<u32>,
+    mode: String,
+) -> Result<(), String> {
     require_main(&webview)?;
     let running: Vec<u32> = clients::list_processes().into_iter().map(|c| c.pid).collect();
     let pids: Vec<u32> = pids.into_iter().filter(|p| running.contains(p)).collect();
@@ -805,7 +931,22 @@ async fn clients_arrange(webview: Webview, pids: Vec<u32>, mode: String) -> Resu
             }
             Ok(())
         }
+        "park" => {
+            for pid in pids {
+                let _ = park(&state, pid);
+            }
+            Ok(())
+        }
+        "unpark" => {
+            for pid in pids {
+                unpark(&state, pid);
+            }
+            Ok(())
+        }
         "tile" => {
+            for pid in &pids {
+                state.parked.lock().unwrap().remove(pid);
+            }
             let area = clients::work_area().ok_or("Couldn't read the screen size")?;
             for (pid, r) in pids.iter().zip(clients::tile_rects(pids.len(), area)) {
                 let _ = clients::place(*pid, r);
@@ -841,6 +982,8 @@ fn main() {
             view: Mutex::new(ViewState::default()),
             clients: Mutex::new(ClientOwners::default()),
             last_used: Mutex::new(HashMap::new()),
+            thumbs: Mutex::new(HashMap::new()),
+            parked: Mutex::new(HashMap::new()),
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
@@ -869,6 +1012,7 @@ fn main() {
             friends_in_game,
             list_clients,
             client_action,
+            set_thumbnails,
             clients_arrange
         ])
         .run(tauri::generate_context!())
