@@ -50,7 +50,6 @@ export default function App() {
   const [storedSettings, setSettings] = usePersistent<Settings>("settings2", DEFAULT_SETTINGS);
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [clientsOpen, setClientsOpen] = useState(false);
   const [clients, setClients] = useState<ClientInfo[]>([]);
 
   // ---- session state ----
@@ -289,10 +288,7 @@ export default function App() {
     if (id === SETTINGS_TAB) setSettingsOpen(false);
   };
 
-  const openClients = () => {
-    setClientsOpen(true);
-    setActiveTab(CLIENTS_TAB);
-  };
+  const openClients = () => setActiveTab(CLIENTS_TAB);
 
   const openSettings = () => {
     setSettingsOpen(true);
@@ -300,11 +296,6 @@ export default function App() {
   };
 
   const closeTab = async (id: string) => {
-    if (id === CLIENTS_TAB) {
-      setClientsOpen(false);
-      setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
-      return;
-    }
     if (id === SETTINGS_TAB) {
       setSettingsOpen(false);
       setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
@@ -732,12 +723,10 @@ export default function App() {
             <Tab active={activeTab === SERVERS_TAB} onClick={() => setActiveTab(SERVERS_TAB)}>
               <ServerIcon width={13} height={13} /> Servers
             </Tab>
-            {clientsOpen && (
-              <Tab active={activeTab === CLIENTS_TAB} onClick={() => setActiveTab(CLIENTS_TAB)} onClose={() => closeTab(CLIENTS_TAB)}>
-                <MonitorIcon width={13} height={13} /> Clients
-                <span className="text-faint">{clients.length}</span>
-              </Tab>
-            )}
+            <Tab active={activeTab === CLIENTS_TAB} onClick={() => setActiveTab(CLIENTS_TAB)}>
+              <MonitorIcon width={13} height={13} /> Clients
+              <span className={clients.length ? "text-deal" : "text-faint"}>{clients.length}</span>
+            </Tab>
             {settingsOpen && (
               <Tab active={activeTab === SETTINGS_TAB} onClick={() => setActiveTab(SETTINGS_TAB)} onClose={() => closeTab(SETTINGS_TAB)}>
                 <GearIcon width={13} height={13} /> Settings
