@@ -51,6 +51,7 @@ struct ThumbRow {
 }
 
 async fn get_json<T: for<'de> Deserialize<'de>>(client: &reqwest::Client, url: &str) -> Result<T, ServerError> {
+    crate::servers::pace().await;
     let res = client.get(url).send().await?;
     if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Err(ServerError::RateLimited);

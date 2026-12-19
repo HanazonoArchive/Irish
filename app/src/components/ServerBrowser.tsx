@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
@@ -24,7 +24,9 @@ type Props = {
   servers: Server[];
   hasMore: boolean;
   loading: boolean;
-  onLoad: (reset: boolean) => void;
+  onLoad: (reset: boolean) => Promise<void>;
+  /** Changes whenever the list is replaced (new game, refresh, new sort). */
+  listVersion: number;
 
   sortMode: SortMode;
   setSortMode: (m: SortMode) => void;
@@ -58,6 +60,7 @@ function pingTone(p?: number | null) {
 }
 
 const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
+export const PER_PAGE = 20;
 
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");
@@ -89,6 +92,17 @@ export function ServerBrowser(p: Props) {
     return list;
   }, [p.servers, p.filters, p.sortMode, friendsByJob]);
 
+  // 20 per page. Next fetches another 50 from Roblox only when needed.
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [p.listVersion, p.filters, p.sortMode]);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PER_PAGE));
+  const pageItems = visible.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
+  const canNext = (page + 1) * PER_PAGE < visible.length || p.hasMore;
+  const next = async () => {
+    if ((page + 1) * PER_PAGE >= visible.length && p.hasMore) await p.onLoad(false);
+    setPage((n) => n + 1);
+  };
+
   function submitPlace(e: FormEvent) {
     e.preventDefault();
     p.onLoad(true);
@@ -112,9 +126,9 @@ export function ServerBrowser(p: Props) {
   const setFilter = (k: keyof Filters) => p.setFilters({ ...p.filters, [k]: !p.filters[k] });
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="space-y-5 p-4">
-        {/* Game + find bar */}
+    <div className="flex h-full flex-col">
+      {/* Fixed: game, search and filters */}
+      <div className="shrink-0 space-y-3 border-b border-line p-4 pb-3">
         <section className="rounded-lg border border-line bg-surface p-3.5">
           <div className="flex items-center gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-muted">
@@ -189,6 +203,51 @@ export function ServerBrowser(p: Props) {
           </div>
         </section>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="mr-2 text-sm font-semibold">Servers</h2>
+            <Segmented
+              value={p.sortMode}
+              onChange={p.setSortMode}
+              options={[
+                ["most", "Most players"],
+                ["fewest", "Fewest players"],
+                ["ping", "Lowest ping"],
+              ]}
+            />
+            <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
+              Ping &lt; 100
+            </Chip>
+            <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
+              2+ free slots
+            </Chip>
+            <Chip
+              on={p.filters.friendsOnly}
+              disabled={!p.canFetchFriends}
+              title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
+              onClick={() => {
+                if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
+                setFilter("friendsOnly");
+              }}
+            >
+              {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
+            </Chip>
+            {p.friends && (
+              <button className="text-[11px] text-muted hover:text-ink" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
+                refresh friends
+              </button>
+            )}
+            <span className="flex-1" />
+            {p.servers.length > 0 && (
+              <span className="text-[11px] text-faint">
+                {visible.length} match · {p.servers.length} loaded
+              </span>
+            )}
+          </div>
+
+      </div>
+
+      {/* Scrolls: friends, saved & recent, and the server list */}
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
         {/* Friends in this game */}
         {p.friends && p.loadedPlace && (
           <section>
@@ -267,47 +326,6 @@ export function ServerBrowser(p: Props) {
 
         {/* Server list */}
         <section>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <h2 className="mr-2 text-sm font-semibold">Servers</h2>
-            <Segmented
-              value={p.sortMode}
-              onChange={p.setSortMode}
-              options={[
-                ["most", "Most players"],
-                ["fewest", "Fewest players"],
-                ["ping", "Lowest ping"],
-              ]}
-            />
-            <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
-              Ping &lt; 100
-            </Chip>
-            <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
-              2+ free slots
-            </Chip>
-            <Chip
-              on={p.filters.friendsOnly}
-              disabled={!p.canFetchFriends}
-              title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
-              onClick={() => {
-                if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
-                setFilter("friendsOnly");
-              }}
-            >
-              {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
-            </Chip>
-            {p.friends && (
-              <button className="text-[11px] text-muted hover:text-ink" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
-                refresh friends
-              </button>
-            )}
-            <span className="flex-1" />
-            {p.servers.length > 0 && (
-              <span className="text-[11px] text-faint">
-                {visible.length} of {p.servers.length}
-              </span>
-            )}
-          </div>
-
           {visible.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line py-10 text-center text-xs text-muted">
               <ServerIcon width={18} height={18} />
@@ -320,8 +338,8 @@ export function ServerBrowser(p: Props) {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
-              {visible.map((s) => {
+            <div className="grid grid-cols-4 gap-2">
+              {pageItems.map((s) => {
                 const st = p.statuses[s.id];
                 const gone = st?.status === "gone";
                 const isSaved = savedIds.has(s.id);
@@ -374,15 +392,24 @@ export function ServerBrowser(p: Props) {
             </div>
           )}
 
-          {p.hasMore && (
-            <div className="mt-3 flex justify-center">
-              <button className="btn py-1 text-xs" disabled={p.loading} onClick={() => p.onLoad(false)}>
-                Load more
-              </button>
-            </div>
-          )}
         </section>
       </div>
+
+      {/* Fixed: pages */}
+      {p.servers.length > 0 && (
+        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-line px-4 py-1.5 text-xs">
+          <button className="btn px-2.5 py-0.5 text-xs" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
+            Previous
+          </button>
+          <span className="min-w-28 text-center text-muted">
+            Page {page + 1} of {pageCount}
+            {p.hasMore ? "+" : ""}
+          </span>
+          <button className="btn px-2.5 py-0.5 text-xs" disabled={!canNext || p.loading} onClick={() => void next()}>
+            {p.loading ? <Spinner width={12} height={12} /> : null} Next
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -471,7 +498,7 @@ function StatusText({ status }: { status?: LiveStatus }) {
     );
   if (status.status === "gone") return <span className={`${cls} text-muted`}>Ended</span>;
   return (
-    <span className={`${cls} text-warn`} title="Not in the first 1,000 servers. It may still be running.">
+    <span className={`${cls} text-warn`} title="Not in the first 500 servers. It may still be running.">
       Not found yet
     </span>
   );

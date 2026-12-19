@@ -1,0 +1,198 @@
+import type { ReactNode } from "react";
+import { ACCENTS, BACKGROUNDS, DEFAULT_SETTINGS, type BackgroundId, type Settings } from "../lib/settings";
+
+type Props = {
+  settings: Settings;
+  setSettings: (s: Settings) => void;
+  counts: { saved: number; recent: number; games: number };
+  onClearSaved: () => void;
+  onClearRecent: () => void;
+  onClearGames: () => void;
+  onShowDisclaimer: () => void;
+};
+
+export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) {
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings({ ...s, [k]: v });
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-3xl space-y-6 p-6">
+        <h1 className="text-lg font-semibold">Settings</h1>
+
+        <Group title="Appearance">
+          <Row label="Accent color">
+            <div className="flex flex-wrap items-center gap-2">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a.value}
+                  title={a.name}
+                  onClick={() => set("accent", a.value)}
+                  className={`size-6 rounded-full ring-offset-2 ring-offset-surface transition ${
+                    s.accent.toLowerCase() === a.value ? "ring-2 ring-ink" : "hover:scale-110"
+                  }`}
+                  style={{ background: a.value }}
+                />
+              ))}
+              <label className="ml-2 flex items-center gap-2 text-xs text-muted" title="Pick any color">
+                <input
+                  type="color"
+                  value={s.accent}
+                  onChange={(e) => set("accent", e.target.value)}
+                  className="size-6 cursor-pointer rounded border border-line bg-transparent"
+                />
+                Custom
+              </label>
+            </div>
+          </Row>
+          <Row label="Background">
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(BACKGROUNDS) as BackgroundId[]).map((id) => {
+                const b = BACKGROUNDS[id];
+                return (
+                  <button
+                    key={id}
+                    onClick={() => set("background", id)}
+                    className={`flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs ${
+                      s.background === id ? "border-iris text-ink" : "border-line text-muted hover:text-ink"
+                    }`}
+                  >
+                    <span className="size-3.5 rounded-sm border border-white/15" style={{ background: b.surface }} />
+                    {b.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+          <Row label="Interface size" hint={`${Math.round(s.scale * 100)}%`}>
+            <input
+              type="range"
+              min={0.8}
+              max={1.2}
+              step={0.05}
+              value={s.scale}
+              onChange={(e) => set("scale", Number(e.target.value))}
+              className="w-56 accent-iris"
+            />
+          </Row>
+        </Group>
+
+        <Group title="Joining">
+          <Toggle
+            label="Open the account's tab when joining"
+            hint="Adds the tab in the background, without switching to it."
+            value={s.openTabOnJoin}
+            onChange={(v) => set("openTabOnJoin", v)}
+          />
+          <Toggle
+            label="Show the tab if Roblox doesn't start"
+            hint="Irish skips the Open prompt for Roblox links. If a launch still doesn't happen, it switches to that account's tab so you can see why."
+            value={s.showPromptTab}
+            onChange={(v) => set("showPromptTab", v)}
+          />
+          <Row label="Wait before showing it" hint={`${s.promptWait} s`}>
+            <input
+              type="range"
+              min={3}
+              max={20}
+              step={1}
+              value={s.promptWait}
+              disabled={!s.showPromptTab}
+              onChange={(e) => set("promptWait", Number(e.target.value))}
+              className="w-56 accent-iris disabled:opacity-40"
+            />
+          </Row>
+        </Group>
+
+        <Group title="Servers">
+          <Row label="Re-check saved and recent servers">
+            <select
+              className="input py-1 text-xs"
+              value={s.checkEvery}
+              onChange={(e) => set("checkEvery", Number(e.target.value))}
+            >
+              <option value={30}>Every 30 seconds</option>
+              <option value={60}>Every minute</option>
+              <option value={120}>Every 2 minutes</option>
+              <option value={0}>Never</option>
+            </select>
+          </Row>
+          <p className="text-xs text-faint">
+            Irish asks Roblox for 50 servers at a time and spaces requests apart, so it never sends a burst of requests.
+          </p>
+        </Group>
+
+        <Group title="Data">
+          <Row label={`Saved servers (${counts.saved})`}>
+            <button className="btn py-1 text-xs" disabled={!counts.saved} onClick={p.onClearSaved}>
+              Clear
+            </button>
+          </Row>
+          <Row label={`Recent servers (${counts.recent})`}>
+            <button className="btn py-1 text-xs" disabled={!counts.recent} onClick={p.onClearRecent}>
+              Clear
+            </button>
+          </Row>
+          <Row label={`Saved games (${counts.games})`}>
+            <button className="btn py-1 text-xs" disabled={!counts.games} onClick={p.onClearGames}>
+              Clear
+            </button>
+          </Row>
+          <Row label="Risk notice">
+            <button className="btn py-1 text-xs" onClick={p.onShowDisclaimer}>
+              Show again
+            </button>
+          </Row>
+          <Row label="All settings">
+            <button className="btn py-1 text-xs" onClick={() => setSettings(DEFAULT_SETTINGS)}>
+              Reset to defaults
+            </button>
+          </Row>
+        </Group>
+
+        <p className="text-xs text-faint">
+          Irish is unofficial and not affiliated with Roblox. Account logins stay on this PC, one folder per account.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-line bg-surface">
+      <h2 className="label border-b border-line px-4 py-2.5">{title}</h2>
+      <div className="space-y-3 p-4">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <span>
+        {label}
+        {hint && <span className="ml-2 text-xs text-faint">{hint}</span>}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ label, hint, value, onChange }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4">
+      <span>
+        {label}
+        {hint && <span className="mt-0.5 block text-xs text-faint">{hint}</span>}
+      </span>
+      <button
+        role="switch"
+        aria-checked={value}
+        onClick={() => onChange(!value)}
+        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors ${value ? "bg-iris" : "bg-line"}`}
+      >
+        <span className={`absolute top-0.5 size-4 rounded-full bg-white transition-all ${value ? "left-[18px]" : "left-0.5"}`} />
+      </button>
+    </label>
+  );
+}

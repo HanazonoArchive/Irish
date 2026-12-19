@@ -118,14 +118,18 @@ export const Spinner = (p: P) => (
   </svg>
 );
 
-/** Three iris petals with a gold heart. */
-export const IrisLogo = (p: P) => (
+export const GearIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+  </svg>
+);
+
+/** Irish mark: a hub ring with one account dot orbiting it. Follows the accent color. */
+export const Logo = (p: P) => (
   <svg width={18} height={18} viewBox="0 0 32 32" aria-hidden {...p}>
-    <g fill="var(--color-iris)">
-      <ellipse cx="16" cy="9" rx="5" ry="8" />
-      <ellipse cx="16" cy="9" rx="5" ry="8" transform="rotate(120 16 17)" />
-      <ellipse cx="16" cy="9" rx="5" ry="8" transform="rotate(240 16 17)" />
-    </g>
-    <circle cx="16" cy="17" r="3.2" fill="var(--color-gold)" />
+    <circle cx="16" cy="16" r="10.5" fill="none" stroke="var(--color-iris)" strokeWidth="4" />
+    <circle cx="16" cy="16" r="3.6" fill="var(--color-iris)" />
+    <circle cx="23.4" cy="8.6" r="4.4" fill="var(--color-gold)" stroke="var(--color-bg)" strokeWidth="2" />
   </svg>
 );

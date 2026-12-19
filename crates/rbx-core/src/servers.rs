@@ -4,6 +4,25 @@ use serde::{Deserialize, Serialize};
 
 const API: &str = "https://games.roblox.com/v1/games";
 
+/// Servers per request. Small pages, one at a time, look like a normal user.
+pub const PAGE_SIZE: u32 = 50;
+
+/// Minimum time between any two requests to Roblox from this app.
+const MIN_GAP: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Waits so requests to Roblox go out one at a time, spaced apart.
+pub async fn pace() {
+    static NEXT: tokio::sync::Mutex<Option<tokio::time::Instant>> = tokio::sync::Mutex::const_new(None);
+    let mut next = NEXT.lock().await;
+    let now = tokio::time::Instant::now();
+    if let Some(t) = *next {
+        if t > now {
+            tokio::time::sleep_until(t).await;
+        }
+    }
+    *next = Some(tokio::time::Instant::now() + MIN_GAP);
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Server {
@@ -54,7 +73,7 @@ pub fn servers_url(place_id: u64, cursor: Option<&str>, exclude_full: bool) -> S
 pub fn servers_url_sorted(place_id: u64, cursor: Option<&str>, exclude_full: bool, ascending: bool) -> String {
     let order = if ascending { "Asc" } else { "Desc" };
     let mut url = format!(
-        "{API}/{place_id}/servers/Public?sortOrder={order}&excludeFullGames={exclude_full}&limit=100"
+        "{API}/{place_id}/servers/Public?sortOrder={order}&excludeFullGames={exclude_full}&limit={PAGE_SIZE}"
     );
     if let Some(c) = cursor.filter(|c| !c.is_empty()) {
         url.push_str("&cursor=");
@@ -88,6 +107,7 @@ pub async fn public_servers_sorted(
     cursor: Option<&str>,
     ascending: bool,
 ) -> Result<ServerPage, ServerError> {
+    pace().await;
     let res = client
         .get(servers_url_sorted(place_id, cursor, true, ascending))
         .send()
@@ -104,6 +124,7 @@ async fn fetch_page(
     cursor: Option<&str>,
     exclude_full: bool,
 ) -> Result<ServerPage, ServerError> {
+    pace().await;
     let res = client.get(servers_url(place_id, cursor, exclude_full)).send().await?;
     if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Err(ServerError::RateLimited);
@@ -135,7 +156,7 @@ pub struct ServerCheck {
 /// full servers included, until all are found or the list ends.
 ///
 /// Roblox has no public "is this server alive" endpoint, so this is the
-/// cheapest honest check. Big games have thousands of servers; after
+/// cheapest honest check. Requests are paced by [`pace`]. Big games have thousands of servers; after
 /// `max_pages` pages the ones not yet found are reported as `Unknown`.
 pub async fn check_servers(
     client: &reqwest::Client,
@@ -150,12 +171,9 @@ pub async fn check_servers(
     let mut cursor: Option<String> = None;
     let mut reached_end = false;
 
-    for page_no in 0..max_pages {
+    for _ in 0..max_pages {
         if pending.is_empty() {
             break;
-        }
-        if page_no > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         let page = match fetch_page(client, place_id, cursor.as_deref(), false).await {
             Ok(p) => p,

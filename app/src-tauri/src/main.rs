@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod launcher;
 mod webjs;
 
 use accounts::{Account, Store};
@@ -145,6 +146,15 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(|e| e.to_string())?;
     w.hide().map_err(|e| e.to_string())?;
+
+    // Roblox often launches from a frame, which shows WebView2's own
+    // "open this app?" prompt instead of a navigation: answer it here.
+    let emit_app = app.clone();
+    let account = id.to_string();
+    launcher::install(&w, move |uri| {
+        let ok = open::that_detached(&uri).is_ok();
+        let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
+    });
     Ok((w, true))
 }
 

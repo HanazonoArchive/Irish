@@ -1,18 +1,20 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomPanel } from "./components/BottomPanel";
 import { Disclaimer } from "./components/Disclaimer";
-import { ServerIcon, Spinner } from "./components/icons";
+import { GearIcon, ServerIcon, Spinner } from "./components/icons";
 import { ServerBrowser } from "./components/ServerBrowser";
+import { SettingsPage } from "./components/SettingsPage";
 import { Avatar, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
 import { accountName, api, errorText, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
+import { applyTheme, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
 import {
   RECENT_LIMIT,
-  WATCH_INTERVAL_MS,
   type Filters,
   type JoinMode,
   type LiveStatus,
@@ -23,6 +25,8 @@ import {
 } from "./lib/types";
 
 const SERVERS_TAB = "__servers__";
+const SETTINGS_TAB = "__settings__";
+const isAppTab = (t: string) => t === SERVERS_TAB || t === SETTINGS_TAB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
@@ -40,6 +44,9 @@ export default function App() {
   const [filters, setFilters] = usePersistent<Filters>("filters", { lowPing: false, freeSlots: false, friendsOnly: false });
   const [panelOpen, setPanelOpen] = usePersistent("panelOpen", true);
   const [panelHeight, setPanelHeight] = usePersistent("panelHeight", 170);
+  const [storedSettings, setSettings] = usePersistent<Settings>("settings", DEFAULT_SETTINGS);
+  const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // ---- session state ----
   const [status, setStatus] = useState<Status | null>(null);
@@ -53,6 +60,7 @@ export default function App() {
   const [loadedPlace, setLoadedPlace] = useState<number | null>(null);
   const [currentGame, setCurrentGame] = useState<SavedGame | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [listVersion, setListVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, LiveStatus>>({});
   const [lastCheck, setLastCheck] = useState<string | null>(null);
@@ -74,6 +82,21 @@ export default function App() {
     },
     [byId],
   );
+
+  // ---- theme and size ----
+  const sendBoundsRef = useRef<() => Promise<void> | undefined>(undefined);
+  useEffect(() => applyTheme(settings), [settings]);
+  const scaleRef = useRef(settings.scale);
+  useEffect(() => {
+    scaleRef.current = settings.scale;
+    let zoom: Promise<void>;
+    try {
+      zoom = getCurrentWebview().setZoom(settings.scale);
+    } catch {
+      zoom = Promise.resolve();
+    }
+    zoom.catch(() => {}).finally(() => void sendBoundsRef.current?.());
+  }, [settings.scale]);
 
   // ---- status ----
   useEffect(() => {
@@ -143,8 +166,11 @@ export default function App() {
     if (!el) return;
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;
-    return api.setViewBounds({ x: r.left, y: r.top, width: r.width, height: r.height }).catch(() => {});
+    // The UI is zoomed; account webviews are not, so convert to window units.
+    const z = scaleRef.current;
+    return api.setViewBounds({ x: r.left * z, y: r.top * z, width: r.width * z, height: r.height * z }).catch(() => {});
   }, []);
+  sendBoundsRef.current = sendBounds;
 
   useEffect(() => {
     const el = viewRef.current;
@@ -164,7 +190,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        if (activeTab === SERVERS_TAB) {
+        if (isAppTab(activeTab)) {
           await api.hideAccounts();
         } else {
           await sendBounds();
@@ -184,9 +210,20 @@ export default function App() {
   const dropTab = (id: string) => {
     setTabs((t) => t.filter((x) => x !== id));
     setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
+    if (id === SETTINGS_TAB) setSettingsOpen(false);
+  };
+
+  const openSettings = () => {
+    setSettingsOpen(true);
+    setActiveTab(SETTINGS_TAB);
   };
 
   const closeTab = async (id: string) => {
+    if (id === SETTINGS_TAB) {
+      setSettingsOpen(false);
+      setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
+      return;
+    }
     dropTab(id);
     try {
       if (signIns.includes(id)) {
@@ -227,9 +264,12 @@ export default function App() {
         log(`@${existing.username} is already added`, "error");
       }),
       listen<[string, string]>("account-error", ({ payload: [, err] }) => log(`Sign-in: ${err}`, "error")),
-      listen<[string, boolean]>("launched", ({ payload: [id, ok] }) =>
-        ok ? log("Roblox launched", "ok", id) : log("Windows could not open Roblox", "error", id),
-      ),
+      listen<[string, boolean]>("launched", ({ payload: [id, ok] }) => {
+        clearTimeout(promptTimers.current.get(id));
+        promptTimers.current.delete(id);
+        if (ok) log("Roblox launched", "ok", id);
+        else log("Windows could not open Roblox", "error", id);
+      }),
     ];
     return () => subs.forEach((s) => void s.then((f) => f()));
   }, [log, refreshAccounts]);
@@ -303,9 +343,10 @@ export default function App() {
   const watchKey = watched.map((w) => w.jobId).sort().join(",");
   useEffect(() => {
     void checkWatched();
-    const t = setInterval(checkWatched, WATCH_INTERVAL_MS);
+    if (!settings.checkEvery) return;
+    const t = setInterval(checkWatched, settings.checkEvery * 1000);
     return () => clearInterval(t);
-  }, [watchKey, checkWatched]);
+  }, [watchKey, checkWatched, settings.checkEvery]);
 
   const loadServers = async (reset: boolean, placeOverride?: number, sortOverride?: SortMode) => {
     const place = placeOverride ?? Number(placeId);
@@ -317,6 +358,7 @@ export default function App() {
       const page = await api.listServers(place, fresh ? null : cursor, ascending);
       if (fresh) {
         setServers(page.data);
+        setListVersion((v) => v + 1);
         if (place !== loadedPlace) {
           setLoadedPlace(place);
           const known = games.find((g) => g.placeId === place);
@@ -392,6 +434,22 @@ export default function App() {
         : "Primary account is not signed in"
       : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}, primary first`;
 
+  // If Roblox doesn't start, the account's tab may be showing a prompt.
+  const promptTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const watchLaunch = (id: string) => {
+    clearTimeout(promptTimers.current.get(id));
+    if (!settings.showPromptTab) return;
+    promptTimers.current.set(
+      id,
+      setTimeout(() => {
+        promptTimers.current.delete(id);
+        setTabs((t) => (t.includes(id) ? t : [...t, id]));
+        setActiveTab(id);
+        log("Roblox didn't start. Check this tab for a prompt.", "error", id);
+      }, settings.promptWait * 1000),
+    );
+  };
+
   const join = async (place: number, jobId: string) => {
     if (joining || !joinTargets.length) return;
     setJoining(true);
@@ -403,6 +461,8 @@ export default function App() {
         try {
           await api.join(id, place, jobId);
           log(`joining ${jobId.slice(0, 8)}…`, "info", id);
+          if (settings.openTabOnJoin) setTabs((t) => (t.includes(id) ? t : [...t, id]));
+          watchLaunch(id);
         } catch (e) {
           log(errorText(e), "error", id);
         }
@@ -414,11 +474,11 @@ export default function App() {
   };
 
   // ---- render ----
-  const showingAccount = activeTab !== SERVERS_TAB;
+  const showingAccount = !isAppTab(activeTab);
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar />
+      <TitleBar onSettings={openSettings} />
 
       <div className="grid min-h-0 flex-1" style={{ gridTemplateColumns: "232px minmax(0,1fr)" }}>
         <Sidebar
@@ -440,9 +500,14 @@ export default function App() {
 
         <main className="flex min-h-0 min-w-0 flex-col">
           <TabStrip>
-            <Tab active={!showingAccount} onClick={() => setActiveTab(SERVERS_TAB)}>
+            <Tab active={activeTab === SERVERS_TAB} onClick={() => setActiveTab(SERVERS_TAB)}>
               <ServerIcon width={13} height={13} /> Servers
             </Tab>
+            {settingsOpen && (
+              <Tab active={activeTab === SETTINGS_TAB} onClick={() => setActiveTab(SETTINGS_TAB)} onClose={() => closeTab(SETTINGS_TAB)}>
+                <GearIcon width={13} height={13} /> Settings
+              </Tab>
+            )}
             {tabs.map((id) => {
               const a = byId.get(id);
               const pending = signIns.includes(id);
@@ -472,7 +537,18 @@ export default function App() {
           </TabStrip>
 
           <div className="relative min-h-0 flex-1">
-            <div className={showingAccount ? "hidden" : "h-full"}>
+            {activeTab === SETTINGS_TAB && (
+              <SettingsPage
+                settings={settings}
+                setSettings={setSettings}
+                counts={{ saved: saved.length, recent: recent.length, games: games.length }}
+                onClearSaved={() => setSaved([])}
+                onClearRecent={() => setRecent([])}
+                onClearGames={() => setGames([])}
+                onShowDisclaimer={() => setAgreed(false)}
+              />
+            )}
+            <div className={activeTab === SERVERS_TAB ? "h-full" : "hidden"}>
               <ServerBrowser
                 placeId={placeId}
                 setPlaceId={setPlaceId}
@@ -483,7 +559,8 @@ export default function App() {
                 servers={servers}
                 hasMore={!!cursor}
                 loading={loading}
-                onLoad={(reset) => void loadServers(reset)}
+                onLoad={(reset) => loadServers(reset)}
+                listVersion={listVersion}
                 sortMode={sortMode}
                 setSortMode={changeSort}
                 filters={filters}

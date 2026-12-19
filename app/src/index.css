@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* Irish palette: dark night with iris-flower violet, and the iris's gold
-   "beard" used sparingly (the primary account). */
+/* Irish palette. Accent and background can be changed in Settings: the app
+   overrides these variables on <html>, and everything derived follows. */
 @theme {
   --color-bg: #0e0d13;
   --color-surface: #15131c;
@@ -11,8 +11,8 @@
   --color-muted: #9a96a8;
   --color-faint: #6b6779;
   --color-iris: #8b6cf6;
-  --color-iris-deep: #6d4fd8;
-  --color-iris-soft: rgb(139 108 246 / 0.14);
+  --color-iris-deep: color-mix(in srgb, var(--color-iris) 82%, black);
+  --color-iris-soft: color-mix(in srgb, var(--color-iris) 15%, transparent);
   --color-gold: #f2c14e;
   --color-good: #22c55e;
   --color-warn: #eab308;

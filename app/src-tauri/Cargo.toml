@@ -16,3 +16,8 @@ serde_json.workspace = true
 tauri = { version = "2", features = ["unstable"] }
 open = "5"
 tokio = { version = "1", features = ["sync", "time", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+# Same versions Tauri uses; for handling WebView2's external-app prompt.
+webview2-com = "0.39"
+windows-core = "0.62"

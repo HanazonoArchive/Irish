@@ -1447,6 +1447,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "webview2-com",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

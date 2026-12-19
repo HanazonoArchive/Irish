@@ -1,9 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
-import { IrisLogo, MaximizeIcon, MinimizeIcon, RestoreIcon, XIcon } from "./icons";
+import { GearIcon, Logo, MaximizeIcon, MinimizeIcon, RestoreIcon, XIcon } from "./icons";
 
 /** Replaces the Windows title bar (the window has no decorations). */
-export function TitleBar() {
+export function TitleBar({ onSettings }: { onSettings: () => void }) {
   const [maximized, setMaximized] = useState(true);
 
   useEffect(() => {
@@ -24,13 +24,17 @@ export function TitleBar() {
   return (
     <header data-tauri-drag-region className="flex h-9 shrink-0 select-none items-center border-b border-line pl-3">
       <div data-tauri-drag-region className="flex items-center gap-2">
-        <IrisLogo />
+        <Logo />
         <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
           Irish
         </span>
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
       <div className="flex h-full">
+        <button className="win-btn" title="Settings" onClick={onSettings}>
+          <GearIcon width={14} height={14} />
+        </button>
+        <span className="mx-1 my-2.5 w-px bg-line" />
         <button className="win-btn" title="Minimize" onClick={() => win().minimize()}>
           <MinimizeIcon width={14} height={14} />
         </button>

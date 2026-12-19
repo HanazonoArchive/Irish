@@ -15,5 +15,4 @@ export type Filters = { lowPing: boolean; freeSlots: boolean; friendsOnly: boole
 
 export type SavedGame = { placeId: number; name: string; iconUrl?: string | null };
 
-export const WATCH_INTERVAL_MS = 30_000;
 export const RECENT_LIMIT = 8;
