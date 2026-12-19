@@ -29,7 +29,7 @@
     height: 100%;
   }
   body {
-    @apply bg-bg text-ink font-sans text-sm antialiased;
+    @apply bg-bg text-ink font-sans text-[13px] antialiased;
     overflow: hidden;
   }
   ::selection {
@@ -50,11 +50,11 @@
     @apply font-mono text-[11px] uppercase tracking-[0.12em] text-muted;
   }
   .input {
-    @apply min-w-0 rounded-md border border-line bg-bg px-3 py-2 text-ink placeholder:text-faint
+    @apply min-w-0 rounded-md border border-line bg-bg px-2.5 py-1.5 text-ink placeholder:text-faint
       focus:border-iris focus:outline-none;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-2
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-1.5
       text-ink transition-colors hover:border-muted disabled:cursor-default disabled:opacity-40
       disabled:hover:border-line;
   }
@@ -63,6 +63,15 @@
   }
   .btn-ghost {
     @apply border-transparent bg-transparent text-muted hover:border-transparent hover:text-ink;
+  }
+  .win-btn {
+    @apply inline-flex h-full w-11 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-ink;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
   .icon-btn {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors

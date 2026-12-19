@@ -15,3 +15,4 @@ serde_json.workspace = true
 # "unstable" enables several webviews inside one window (the account tabs).
 tauri = { version = "2", features = ["unstable"] }
 open = "5"
+tokio = { version = "1", features = ["sync", "time", "macros"] }

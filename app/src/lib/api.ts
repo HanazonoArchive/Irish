@@ -22,26 +22,60 @@ export type ServerCheck =
 
 export type Status = { lock: string; clients: number };
 
+export type Account = {
+  id: string;
+  userId?: number | null;
+  username?: string | null;
+  displayName?: string | null;
+  color: string;
+};
+
+export type GameInfo = {
+  placeId: number;
+  universeId: number;
+  name: string;
+  playing?: number | null;
+  iconUrl?: string | null;
+};
+
+export type FriendInGame = {
+  userId: number;
+  name: string;
+  displayName: string;
+  placeId?: number | null;
+  rootPlaceId?: number | null;
+  jobId?: string | null;
+  game: string;
+};
+
 export type Bounds = { x: number; y: number; width: number; height: number };
 
 export const api = {
   status: () => invoke<Status>("status"),
-  listAccounts: () => invoke<string[]>("list_accounts"),
-  addAccount: (name: string) => invoke<void>("add_account", { name }),
-  removeAccount: (name: string) => invoke<void>("remove_account", { name }),
-  showAccount: (name: string) => invoke<void>("show_account", { name }),
+  listAccounts: () => invoke<Account[]>("list_accounts"),
+  beginSignIn: () => invoke<string>("begin_sign_in"),
+  cancelSignIn: (id: string) => invoke<void>("cancel_sign_in", { id }),
+  removeAccount: (id: string) => invoke<void>("remove_account", { id }),
+  refreshIdentity: (id: string) => invoke<Account | null>("refresh_identity", { id }),
+  showAccount: (id: string) => invoke<void>("show_account", { id }),
   hideAccounts: () => invoke<void>("hide_accounts"),
-  closeAccountView: (name: string) => invoke<void>("close_account_view", { name }),
+  closeAccountView: (id: string) => invoke<void>("close_account_view", { id }),
   setViewBounds: (bounds: Bounds) => invoke<void>("set_view_bounds", { bounds }),
-  join: (name: string, placeId: number, jobId: string) =>
-    invoke<void>("join", { name, placeId, jobId }),
-  listServers: (placeId: number, cursor: string | null) =>
-    invoke<ServerPage>("list_servers", { placeId, cursor }),
+  join: (id: string, placeId: number, jobId: string) => invoke<void>("join", { id, placeId, jobId }),
+  listServers: (placeId: number, cursor: string | null, ascending: boolean) =>
+    invoke<ServerPage>("list_servers", { placeId, cursor, ascending }),
   checkServers: (placeId: number, jobIds: string[]) =>
     invoke<ServerCheck[]>("check_servers", { placeId, jobIds }),
+  gameInfo: (placeId: number) => invoke<GameInfo | null>("game_info", { placeId }),
+  avatars: (userIds: number[]) => invoke<Record<string, string>>("avatars", { userIds }),
+  friendsInGame: (id: string) => invoke<FriendInGame[]>("friends_in_game", { id }),
 };
 
-export const ACCOUNT_NAME = /^[A-Za-z0-9_-]{1,32}$/;
+/** What to call an account in the UI. */
+export function accountName(a?: Account | null) {
+  return a?.displayName || a?.username || "Unknown account";
+}
+
 export const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function errorText(e: unknown): string {

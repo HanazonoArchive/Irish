@@ -20,11 +20,14 @@ Other commands: `.\rcargo <args>` runs cargo, `.\rnpm <args>` runs npm in `app\`
 
 ## Using it
 
-- **Accounts (left).** Press **+** to add one; its tab opens on roblox.com so you can log in once. Click an account to make it your **primary** (gold star). Double-click, or the tab button, to open its roblox.com tab.
-- **Tabs.** Everything stays in one window: the Servers tab plus one tab per account you open. Closing a tab keeps the login.
-- **Joining.** *Primary account* joins with your primary only. *All accounts* joins with everyone, primary first, waiting the gap between each. Joining works without opening the account's tab.
-- **Saved & recent.** Bookmark a server to save it. Saved servers and the last 8 you joined are checked every 30 seconds; ended servers turn gray. **Refresh all** reloads the whole list and re-checks them too. Roblox has no "is this server alive" API, so the check reads the public list; in very big games a server that isn't in the first 1,000 shows as "Not found yet".
-- **Activity (right).** What happened, newest first. Hide it from the title bar.
+- **Window.** Opens maximized, with Irish's own title bar (drag it to move, double-click to maximize).
+- **Accounts.** Press **+**: a *Sign in* tab opens on roblox.com. Log in, and the tab closes itself and the account appears with its Roblox name, avatar and its own color. Close the tab before logging in and nothing is saved. Click an account to make it your **primary** (gold star); double-click or use the tab button to open its roblox.com tab.
+- **Games.** Save Place IDs at the bottom of the sidebar; Irish fetches each game's real name and icon. Click one to load its servers.
+- **Tabs.** One window: the Servers tab plus a tab per open account. Scroll the tab row with the mouse wheel or drag it. Closing a tab keeps the login.
+- **Joining.** *Primary* joins with your primary account. *All accounts* joins with everyone signed in, primary first, waiting the gap between each. Joining works without opening the account's tab.
+- **Filters.** Sort by most players, fewest players or lowest ping; filter to ping under 100, 2+ free slots, or servers with your primary account's **friends** (Irish asks roblox.com through that account's own tab). Friends in the current game are listed with a Join button when their privacy settings allow it.
+- **Saved & recent.** Bookmark a server to save it. Saved servers and the last 8 you joined are re-checked every 30 seconds; ended ones turn gray. **Refresh all** reloads the list and re-checks them too. Roblox has no "is this server alive" API, so Irish reads the public list; in very big games a server not in the first 1,000 shows "Not found yet".
+- **Activity.** The panel under the servers, like an editor's terminal. Drag its top edge to resize; hide or show it from the status bar.
 
 ## Layout
 
@@ -39,6 +42,6 @@ tools/                  setup and environment scripts
 
 ## Security notes
 
-- Irish never reads cookies or passwords. Each account's login lives in its own WebView2 data folder under `%LOCALAPPDATA%\dev.hanazono.irish\profiles`. **Never share that folder.**
+- Irish never reads cookies or passwords. To learn an account's Roblox name or friends, it asks roblox.com from inside that account's own tab and only reads the answer (user ID, names, which servers friends are in). Each account's login lives in its own WebView2 data folder under `%LOCALAPPDATA%\dev.hanazono.irish\profiles`. **Never share that folder.**
 - The `roblox-player:` launch link contains a short-lived login ticket. Irish passes it straight to Windows and never logs or stores it.
 - Account tabs load roblox.com and get **no** access to Irish's commands; only Irish's own UI does (`capabilities/main.json`), and every command checks that too.

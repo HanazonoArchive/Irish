@@ -1,16 +1,40 @@
-import { useState, type FormEvent } from "react";
-import { JOB_ID, type Server } from "../lib/api";
-import type { JoinMode, LiveStatus, WatchEntry } from "../lib/types";
-import { BookmarkIcon, PlayIcon, RefreshIcon, ServerIcon, StarIcon, XIcon } from "./icons";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
+import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
+import {
+  BookmarkIcon,
+  GamepadIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshIcon,
+  ServerIcon,
+  Spinner,
+  StarIcon,
+  UsersIcon,
+  XIcon,
+} from "./icons";
 
 type Props = {
   placeId: string;
   setPlaceId: (v: string) => void;
   loadedPlace: number | null;
+  game: SavedGame | null;
+  gameSaved: boolean;
+  onSaveGame: () => void;
   servers: Server[];
   hasMore: boolean;
   loading: boolean;
   onLoad: (reset: boolean) => void;
+
+  sortMode: SortMode;
+  setSortMode: (m: SortMode) => void;
+  filters: Filters;
+  setFilters: (f: Filters) => void;
+
+  friends: FriendInGame[] | null;
+  friendsLoading: boolean;
+  onFetchFriends: () => void;
+  canFetchFriends: boolean;
 
   statuses: Record<string, LiveStatus>;
   saved: WatchEntry[];
@@ -33,14 +57,37 @@ function pingTone(p?: number | null) {
   return p < 100 ? "bg-good/15 text-good" : p < 200 ? "bg-warn/15 text-warn" : "bg-bad/15 text-bad";
 }
 
-function shortId(id: string) {
-  return `${id.slice(0, 8)}…${id.slice(-4)}`;
-}
+const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
 
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");
   const [jobError, setJobError] = useState<string | null>(null);
   const savedIds = new Set(p.saved.map((s) => s.jobId));
+
+  // Friends who are in the game currently loaded.
+  const friendsHere = useMemo(
+    () =>
+      (p.friends ?? []).filter(
+        (f) => p.loadedPlace != null && (f.placeId === p.loadedPlace || f.rootPlaceId === p.loadedPlace),
+      ),
+    [p.friends, p.loadedPlace],
+  );
+  const friendsByJob = useMemo(() => {
+    const m = new Map<string, FriendInGame[]>();
+    for (const f of friendsHere) if (f.jobId) m.set(f.jobId, [...(m.get(f.jobId) ?? []), f]);
+    return m;
+  }, [friendsHere]);
+
+  const visible = useMemo(() => {
+    let list = p.servers.filter(
+      (s) =>
+        (!p.filters.lowPing || (s.ping != null && s.ping < 100)) &&
+        (!p.filters.freeSlots || s.maxPlayers - s.playing >= 2) &&
+        (!p.filters.friendsOnly || friendsByJob.has(s.id)),
+    );
+    if (p.sortMode === "ping") list = [...list].sort((a, b) => (a.ping ?? 1e9) - (b.ping ?? 1e9));
+    return list;
+  }, [p.servers, p.filters, p.sortMode, friendsByJob]);
 
   function submitPlace(e: FormEvent) {
     e.preventDefault();
@@ -51,79 +98,90 @@ export function ServerBrowser(p: Props) {
     e.preventDefault();
     const id = jobInput.trim();
     const place = Number(p.placeId);
-    if (!Number.isInteger(place) || place <= 0) return setJobError("Enter the Place ID above first");
+    if (!Number.isInteger(place) || place <= 0) return setJobError("Enter the Place ID first");
     if (!JOB_ID.test(id)) return setJobError("Paste the full 36-character Job ID");
     setJobError(null);
     p.onJoin(place, id);
   }
 
-  // Saved first, then recent ones that aren't saved.
   const watched = [
     ...p.saved.map((w) => ({ ...w, kind: "saved" as const })),
     ...p.recent.filter((r) => !savedIds.has(r.jobId)).map((w) => ({ ...w, kind: "recent" as const })),
   ];
 
+  const setFilter = (k: keyof Filters) => p.setFilters({ ...p.filters, [k]: !p.filters[k] });
+
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1200px] space-y-6 p-6">
-        {/* Find */}
-        <section className="rounded-xl border border-line bg-surface p-5">
-          <span className="label text-iris">Discover</span>
-          <h1 className="mt-1 text-xl font-semibold">Find a server</h1>
-
-          <form onSubmit={submitPlace} className="mt-4 flex gap-2">
-            <input
-              className="input flex-1"
-              placeholder="Place ID, e.g. 606849621"
-              inputMode="numeric"
-              value={p.placeId}
-              onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
-            />
-            <button type="submit" className="btn btn-primary min-w-36" disabled={!p.placeId || p.loading}>
-              <RefreshIcon className={p.loading ? "animate-spin" : ""} />
-              {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh all" : "Load servers"}
-            </button>
-          </form>
-
-          <form onSubmit={submitJob} className="mt-2 flex gap-2">
-            <input
-              className="input flex-1 font-mono text-xs"
-              placeholder="or paste a full Job ID"
-              value={jobInput}
-              onChange={(e) => setJobInput(e.target.value)}
-            />
-            <button type="submit" className="btn min-w-36" disabled={!p.canJoin}>
-              <PlayIcon width={14} height={14} /> Join
-            </button>
-          </form>
-          {jobError && <p className="mt-1.5 text-xs text-bad">{jobError}</p>}
-
-          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted">
-            <span className="label">Join with</span>
-            <div className="inline-flex rounded-md border border-line p-0.5">
-              {(["primary", "all"] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => p.setJoinMode(m)}
-                  className={`rounded px-3 py-1 transition-colors ${
-                    p.joinMode === m ? "bg-iris-soft text-ink" : "text-muted hover:text-ink"
-                  }`}
-                >
-                  {m === "primary" ? "Primary account" : "All accounts"}
-                </button>
-              ))}
+      <div className="space-y-5 p-4">
+        {/* Game + find bar */}
+        <section className="rounded-lg border border-line bg-surface p-3.5">
+          <div className="flex items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-muted">
+              {p.game?.iconUrl ? <img src={p.game.iconUrl} alt="" className="size-full" /> : <GamepadIcon />}
+            </span>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="truncate text-[15px] font-semibold">{p.game?.name ?? "No game loaded"}</div>
+              <div className="font-mono text-[11px] text-faint">
+                {p.loadedPlace ? `place ${p.loadedPlace}` : "Pick a game on the left or enter a Place ID"}
+              </div>
             </div>
+            {p.game && !p.gameSaved && (
+              <button className="btn px-2.5 py-1 text-xs" onClick={p.onSaveGame}>
+                <PlusIcon width={13} height={13} /> Save game
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <form onSubmit={submitPlace} className="flex gap-2">
+              <input
+                className="input w-44 py-1.5"
+                placeholder="Place ID"
+                inputMode="numeric"
+                value={p.placeId}
+                onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
+              />
+              <button type="submit" className="btn btn-primary py-1.5" disabled={!p.placeId || p.loading}>
+                <RefreshIcon width={14} height={14} className={p.loading ? "animate-spin" : ""} />
+                {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh all" : "Load"}
+              </button>
+            </form>
+            <form onSubmit={submitJob} className="flex min-w-72 flex-1 gap-2">
+              <input
+                className="input flex-1 py-1.5 font-mono text-xs"
+                placeholder="or paste a full Job ID"
+                value={jobInput}
+                onChange={(e) => setJobInput(e.target.value)}
+              />
+              <button type="submit" className="btn py-1.5" disabled={!p.canJoin}>
+                <PlayIcon width={13} height={13} /> Join
+              </button>
+            </form>
+          </div>
+          {jobError && <p className="mt-1 text-xs text-bad">{jobError}</p>}
+
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+            <span className="label">Join with</span>
+            <Segmented
+              value={p.joinMode}
+              onChange={p.setJoinMode}
+              options={[
+                ["primary", "Primary"],
+                ["all", "All accounts"],
+              ]}
+            />
             <span className={p.canJoin ? "text-ink" : "text-bad"}>{p.joinLabel}</span>
             {p.joinMode === "all" && (
-              <label className="flex items-center gap-2">
-                Gap between joins
+              <label className="flex items-center gap-1.5">
+                gap
                 <input
                   type="number"
                   min={0}
                   max={60}
                   value={p.gap}
                   onChange={(e) => p.setGap(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
-                  className="input w-16 py-1"
+                  className="input w-14 px-2 py-0.5"
                 />
                 s
               </label>
@@ -131,50 +189,73 @@ export function ServerBrowser(p: Props) {
           </div>
         </section>
 
-        {/* Watching */}
+        {/* Friends in this game */}
+        {p.friends && p.loadedPlace && (
+          <section>
+            <SectionHead title="Friends in this game" note={`${friendsHere.length} playing`} />
+            {friendsHere.length === 0 ? (
+              <p className="text-xs text-faint">None of your primary account's friends are in this game right now.</p>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {friendsHere.map((f) => (
+                  <li key={f.userId} className="flex items-center gap-2 rounded-md border border-line bg-surface py-1 pl-2.5 pr-1">
+                    <UsersIcon width={13} height={13} className="text-iris" />
+                    <span className="text-xs">{f.displayName || f.name}</span>
+                    {f.jobId ? (
+                      <button className="btn px-2 py-0.5 text-[11px]" disabled={!p.canJoin} onClick={() => p.onJoin(p.loadedPlace!, f.jobId!)}>
+                        Join
+                      </button>
+                    ) : (
+                      <span className="px-1.5 text-[11px] text-faint" title="Their privacy settings hide which server they are in">
+                        hidden
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {/* Saved & recent */}
         {watched.length > 0 && (
           <section>
-            <div className="mb-3 flex items-baseline justify-between">
-              <h2 className="text-base font-semibold">Saved & recent</h2>
-              <span className="text-xs text-faint">
-                Checked every 30 s{p.lastCheck ? ` · last ${p.lastCheck}` : ""}
-              </span>
-            </div>
-            <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+            <SectionHead title="Saved & recent" note={`checked every 30 s${p.lastCheck ? ` · ${p.lastCheck}` : ""}`} />
+            <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
               {watched.map((w) => {
                 const st = p.statuses[w.jobId];
                 const gone = st?.status === "gone";
                 return (
-                  <li key={w.jobId} className={`flex items-center gap-3 px-4 py-2.5 ${gone ? "opacity-45" : ""}`}>
+                  <li key={w.jobId} className={`flex items-center gap-3 px-3 py-1.5 ${gone ? "opacity-45" : ""}`}>
                     <StatusDot status={st} />
-                    <span className="w-20 shrink-0 text-xs text-faint">
+                    <span className="w-14 shrink-0 text-[11px]">
                       {w.kind === "saved" ? (
                         <span className="inline-flex items-center gap-1 text-gold">
-                          <StarIcon filled width={11} height={11} /> Saved
+                          <StarIcon filled width={10} height={10} /> Saved
                         </span>
                       ) : (
-                        "Recent"
+                        <span className="text-faint">Recent</span>
                       )}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={w.jobId}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={w.jobId}>
                       {shortId(w.jobId)}
                       <span className="ml-3 text-faint">place {w.placeId}</span>
                     </span>
                     <StatusText status={st} />
                     <button
-                      className="btn px-3 py-1 text-xs"
+                      className="btn px-2.5 py-0.5 text-xs"
                       disabled={gone || !p.canJoin}
                       onClick={() => p.onJoin(w.placeId, w.jobId)}
                     >
                       Join
                     </button>
                     {w.kind === "saved" ? (
-                      <button className="icon-btn text-gold" title="Unsave" onClick={() => p.onToggleSave(w.placeId, w.jobId)}>
-                        <BookmarkIcon filled />
+                      <button className="icon-btn size-6 text-gold" title="Unsave" onClick={() => p.onToggleSave(w.placeId, w.jobId)}>
+                        <BookmarkIcon filled width={14} height={14} />
                       </button>
                     ) : (
-                      <button className="icon-btn" title="Forget" onClick={() => p.onForgetRecent(w.jobId)}>
-                        <XIcon />
+                      <button className="icon-btn size-6" title="Forget" onClick={() => p.onForgetRecent(w.jobId)}>
+                        <XIcon width={13} height={13} />
                       </button>
                     )}
                   </li>
@@ -184,62 +265,108 @@ export function ServerBrowser(p: Props) {
           </section>
         )}
 
-        {/* Public list */}
+        {/* Server list */}
         <section>
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">
-              Servers
-              {p.loadedPlace && <span className="ml-2 font-mono text-xs font-normal text-faint">place {p.loadedPlace}</span>}
-            </h2>
-            {p.servers.length > 0 && <span className="text-xs text-faint">{p.servers.length} shown</span>}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h2 className="mr-2 text-sm font-semibold">Servers</h2>
+            <Segmented
+              value={p.sortMode}
+              onChange={p.setSortMode}
+              options={[
+                ["most", "Most players"],
+                ["fewest", "Fewest players"],
+                ["ping", "Lowest ping"],
+              ]}
+            />
+            <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
+              Ping &lt; 100
+            </Chip>
+            <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
+              2+ free slots
+            </Chip>
+            <Chip
+              on={p.filters.friendsOnly}
+              disabled={!p.canFetchFriends}
+              title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
+              onClick={() => {
+                if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
+                setFilter("friendsOnly");
+              }}
+            >
+              {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
+            </Chip>
+            {p.friends && (
+              <button className="text-[11px] text-muted hover:text-ink" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
+                refresh friends
+              </button>
+            )}
+            <span className="flex-1" />
+            {p.servers.length > 0 && (
+              <span className="text-[11px] text-faint">
+                {visible.length} of {p.servers.length}
+              </span>
+            )}
           </div>
 
-          {p.servers.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line py-14 text-center text-muted">
-              <ServerIcon width={22} height={22} />
-              <p>{p.loadedPlace ? "No public servers with free slots right now." : "Load a Place ID to see its servers."}</p>
+          {visible.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line py-10 text-center text-xs text-muted">
+              <ServerIcon width={18} height={18} />
+              <p>
+                {!p.loadedPlace
+                  ? "Load a game to see its servers."
+                  : p.servers.length
+                    ? "No servers match these filters."
+                    : "No public servers with free slots right now."}
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
-              {p.servers.map((s) => {
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
+              {visible.map((s) => {
                 const st = p.statuses[s.id];
                 const gone = st?.status === "gone";
                 const isSaved = savedIds.has(s.id);
+                const fr = friendsByJob.get(s.id);
                 return (
                   <div
                     key={s.id}
-                    className={`group flex flex-col gap-3 rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-iris/40 ${
-                      gone ? "opacity-45 grayscale" : ""
-                    }`}
+                    className={`group flex flex-col gap-2 rounded-lg border bg-surface p-2.5 transition-colors hover:border-iris/40 ${
+                      fr ? "border-iris/40" : "border-line"
+                    } ${gone ? "opacity-45 grayscale" : ""}`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="truncate font-mono text-[11px] text-faint" title={s.id}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[10.5px] text-faint" title={s.id}>
                         {s.id}
                       </span>
                       <button
-                        className={`icon-btn -mr-1 -mt-1 size-6 ${isSaved ? "text-gold" : ""}`}
+                        className={`icon-btn size-5 shrink-0 ${isSaved ? "text-gold" : ""}`}
                         title={isSaved ? "Unsave" : "Save: keep checking this server"}
                         onClick={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
                       >
-                        <BookmarkIcon filled={isSaved} width={14} height={14} />
+                        <BookmarkIcon filled={isSaved} width={13} height={13} />
                       </button>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`rounded px-1.5 py-0.5 font-mono text-xs ${pingTone(s.ping)}`}>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className={`rounded px-1.5 py-px font-mono text-[11px] ${pingTone(s.ping)}`}>
                         {s.ping == null ? "–" : `${s.ping}ms`}
                       </span>
-                      <span className="font-mono text-sm">
+                      <span className="font-mono">
                         {s.playing}
                         <span className="text-faint">/{s.maxPlayers}</span>
                       </span>
-                      {gone && <span className="ml-auto text-xs text-muted">Ended</span>}
+                      {gone && <span className="ml-auto text-[11px] text-muted">Ended</span>}
                     </div>
+                    {fr && (
+                      <div className="flex items-center gap-1 truncate text-[11px] text-iris">
+                        <UsersIcon width={12} height={12} className="shrink-0" />
+                        <span className="truncate">{fr.map((f) => f.displayName || f.name).join(", ")}</span>
+                      </div>
+                    )}
                     <button
-                      className="btn py-1.5 group-hover:border-iris group-hover:bg-iris-soft"
+                      className="btn py-1 text-xs group-hover:border-iris group-hover:bg-iris-soft"
                       disabled={gone || !p.canJoin}
                       onClick={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
                     >
-                      <PlayIcon width={13} height={13} /> Join
+                      <PlayIcon width={12} height={12} /> Join
                     </button>
                   </div>
                 );
@@ -248,8 +375,8 @@ export function ServerBrowser(p: Props) {
           )}
 
           {p.hasMore && (
-            <div className="mt-4 flex justify-center">
-              <button className="btn" disabled={p.loading} onClick={() => p.onLoad(false)}>
+            <div className="mt-3 flex justify-center">
+              <button className="btn py-1 text-xs" disabled={p.loading} onClick={() => p.onLoad(false)}>
                 Load more
               </button>
             </div>
@@ -257,6 +384,66 @@ export function ServerBrowser(p: Props) {
         </section>
       </div>
     </div>
+  );
+}
+
+function SectionHead({ title, note }: { title: string; note?: string }) {
+  return (
+    <div className="mb-2 flex items-baseline justify-between">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {note && <span className="text-[11px] text-faint">{note}</span>}
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: [T, string][];
+}) {
+  return (
+    <div className="inline-flex rounded-md border border-line p-0.5 text-xs">
+      {options.map(([v, label]) => (
+        <button
+          key={v}
+          onClick={() => onChange(v)}
+          className={`rounded px-2.5 py-0.5 transition-colors ${value === v ? "bg-iris-soft text-ink" : "text-muted hover:text-ink"}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Chip({
+  on,
+  onClick,
+  children,
+  disabled,
+  title,
+}: {
+  on: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  disabled?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-40 ${
+        on ? "border-iris bg-iris-soft text-ink" : "border-line text-muted hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -269,21 +456,22 @@ function StatusDot({ status }: { status?: LiveStatus }) {
         : status.status === "gone"
           ? "bg-faint"
           : "bg-warn";
-  return <span className={`size-2 shrink-0 rounded-full ${cls}`} />;
+  return <span className={`size-1.5 shrink-0 rounded-full ${cls}`} />;
 }
 
 function StatusText({ status }: { status?: LiveStatus }) {
-  if (!status || status.status === "checking") return <span className="w-28 text-right text-xs text-faint">Checking…</span>;
+  const cls = "w-24 text-right text-[11px]";
+  if (!status || status.status === "checking") return <span className={`${cls} text-faint`}>Checking…</span>;
   if (status.status === "alive")
     return (
-      <span className="w-28 text-right font-mono text-xs">
+      <span className={`${cls} font-mono`}>
         {status.playing}/{status.maxPlayers}
-        {status.ping != null && <span className="ml-2 text-faint">{status.ping}ms</span>}
+        {status.ping != null && <span className="ml-1.5 text-faint">{status.ping}ms</span>}
       </span>
     );
-  if (status.status === "gone") return <span className="w-28 text-right text-xs text-muted">Ended</span>;
+  if (status.status === "gone") return <span className={`${cls} text-muted`}>Ended</span>;
   return (
-    <span className="w-28 text-right text-xs text-warn" title="Not in the first 1,000 servers. It may still be running.">
+    <span className={`${cls} text-warn`} title="Not in the first 1,000 servers. It may still be running.">
       Not found yet
     </span>
   );

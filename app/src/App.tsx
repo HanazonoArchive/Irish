@@ -1,24 +1,30 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccountList } from "./components/AccountList";
-import { ActivityPanel } from "./components/ActivityPanel";
+import { BottomPanel } from "./components/BottomPanel";
 import { Disclaimer } from "./components/Disclaimer";
-import { IrisLogo, PanelIcon, ServerIcon, UserIcon, XIcon } from "./components/icons";
+import { ServerIcon, Spinner } from "./components/icons";
 import { ServerBrowser } from "./components/ServerBrowser";
-import { api, errorText, type Server, type Status } from "./lib/api";
+import { Avatar, Sidebar } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
+import { Tab, TabStrip } from "./components/TabStrip";
+import { TitleBar } from "./components/TitleBar";
+import { accountName, api, errorText, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
 import { usePersistent } from "./lib/storage";
 import {
   RECENT_LIMIT,
   WATCH_INTERVAL_MS,
+  type Filters,
   type JoinMode,
   type LiveStatus,
   type LogEntry,
+  type SavedGame,
+  type SortMode,
   type WatchEntry,
 } from "./lib/types";
 
 const SERVERS_TAB = "__servers__";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
 export default function App() {
   // ---- persisted settings ----
@@ -29,28 +35,47 @@ export default function App() {
   const [placeId, setPlaceId] = usePersistent("placeId", "");
   const [saved, setSaved] = usePersistent<WatchEntry[]>("saved", []);
   const [recent, setRecent] = usePersistent<WatchEntry[]>("recent", []);
-  const [activityOpen, setActivityOpen] = usePersistent("activityOpen", true);
+  const [games, setGames] = usePersistent<SavedGame[]>("games", []);
+  const [sortMode, setSortMode] = usePersistent<SortMode>("sortMode", "most");
+  const [filters, setFilters] = usePersistent<Filters>("filters", { lowPing: false, freeSlots: false, friendsOnly: false });
+  const [panelOpen, setPanelOpen] = usePersistent("panelOpen", true);
+  const [panelHeight, setPanelHeight] = usePersistent("panelHeight", 170);
 
   // ---- session state ----
   const [status, setStatus] = useState<Status | null>(null);
-  const [accounts, setAccounts] = useState<string[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [avatars, setAvatars] = useState<Record<string, string>>({});
+  const [identifying, setIdentifying] = useState<Set<string>>(new Set());
   const [tabs, setTabs] = useState<string[]>([]);
+  const [signIns, setSignIns] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState(SERVERS_TAB);
   const [servers, setServers] = useState<Server[]>([]);
   const [loadedPlace, setLoadedPlace] = useState<number | null>(null);
+  const [currentGame, setCurrentGame] = useState<SavedGame | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, LiveStatus>>({});
   const [lastCheck, setLastCheck] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [friends, setFriends] = useState<FriendInGame[] | null>(null);
+  const [friendsLoading, setFriendsLoading] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const logId = useRef(0);
 
-  const log = useCallback((text: string, level: LogEntry["level"] = "info") => {
-    setLogs((l) => [{ id: ++logId.current, time: clock(), text, level }, ...l].slice(0, 200));
+  const log = useCallback((text: string, level: LogEntry["level"] = "info", account?: string) => {
+    setLogs((l) => [{ id: ++logId.current, time: clock(), text, level, account }, ...l].slice(0, 300));
   }, []);
 
-  // ---- status line + accounts ----
+  const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const nameOf = useCallback(
+    (id: string) => {
+      const a = byId.get(id);
+      return a ? { name: accountName(a), color: a.color } : null;
+    },
+    [byId],
+  );
+
+  // ---- status ----
   useEffect(() => {
     const tick = () => api.status().then(setStatus).catch(() => {});
     tick();
@@ -58,6 +83,7 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
+  // ---- accounts ----
   const refreshAccounts = useCallback(async () => {
     try {
       setAccounts(await api.listAccounts());
@@ -67,19 +93,48 @@ export default function App() {
   }, [log]);
   useEffect(() => void refreshAccounts(), [refreshAccounts]);
 
-  // Keep the primary valid: default to the first account.
+  // Older profiles have no Roblox name yet: look it up once per session.
+  const tried = useRef(new Set<string>());
   useEffect(() => {
-    if (primary && !accounts.includes(primary) && accounts.length) setPrimary(accounts[0]);
-    if (!primary && accounts.length) setPrimary(accounts[0]);
-    if (primary && !accounts.length) setPrimary(null);
-  }, [accounts, primary, setPrimary]);
+    const unknown = accounts.filter((a) => !a.userId && !tried.current.has(a.id));
+    if (!unknown.length) return;
+    unknown.forEach((a) => tried.current.add(a.id));
+    (async () => {
+      for (const a of unknown) {
+        setIdentifying((s) => new Set(s).add(a.id));
+        try {
+          const found = await api.refreshIdentity(a.id);
+          if (found) log(`Signed in as @${found.username}`, "ok", a.id);
+        } catch (e) {
+          log(`Could not read the account name: ${errorText(e)}`, "error", a.id);
+        }
+        setIdentifying((s) => {
+          const n = new Set(s);
+          n.delete(a.id);
+          return n;
+        });
+      }
+      await refreshAccounts();
+    })();
+  }, [accounts, log, refreshAccounts]);
 
+  // Avatars for accounts we know (asked once per user per session).
+  const askedAvatars = useRef(new Set<number>());
   useEffect(() => {
-    const un = listen<[string, boolean]>("launched", ({ payload: [account, ok] }) =>
-      ok ? log(`${account}: Roblox launched`, "ok") : log(`${account}: Windows could not open Roblox`, "error"),
-    );
-    return () => void un.then((f) => f());
-  }, [log]);
+    const ids = accounts.map((a) => a.userId).filter((x): x is number => !!x && !askedAvatars.current.has(x));
+    if (!ids.length) return;
+    ids.forEach((id) => askedAvatars.current.add(id));
+    api
+      .avatars(ids)
+      .then((m) => Object.keys(m).length && setAvatars((a) => ({ ...a, ...m })))
+      .catch(() => {});
+  }, [accounts]);
+
+  // Keep the primary valid.
+  useEffect(() => {
+    if (!accounts.length) return void (primary && setPrimary(null));
+    if (!primary || !byId.has(primary)) setPrimary(accounts[0].id);
+  }, [accounts, byId, primary, setPrimary]);
 
   // ---- tabs: account webviews drawn over the content area ----
   const viewRef = useRef<HTMLDivElement>(null);
@@ -103,6 +158,9 @@ export default function App() {
     };
   }, [sendBounds]);
 
+  // Panel resizing moves the box without resizing the window.
+  useEffect(() => void sendBounds(), [panelOpen, panelHeight, sendBounds]);
+
   useEffect(() => {
     (async () => {
       try {
@@ -118,51 +176,93 @@ export default function App() {
     })();
   }, [activeTab, sendBounds, log]);
 
-  const openTab = (name: string) => {
-    setTabs((t) => (t.includes(name) ? t : [...t, name]));
-    setActiveTab(name);
+  const openTab = (id: string) => {
+    setTabs((t) => (t.includes(id) ? t : [...t, id]));
+    setActiveTab(id);
   };
 
-  const closeTab = async (name: string) => {
-    setTabs((t) => t.filter((x) => x !== name));
-    if (activeTab === name) setActiveTab(SERVERS_TAB);
+  const dropTab = (id: string) => {
+    setTabs((t) => t.filter((x) => x !== id));
+    setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
+  };
+
+  const closeTab = async (id: string) => {
+    dropTab(id);
     try {
-      await api.closeAccountView(name);
+      if (signIns.includes(id)) {
+        setSignIns((s) => s.filter((x) => x !== id));
+        await api.cancelSignIn(id);
+        log("Sign-in cancelled");
+      } else {
+        await api.closeAccountView(id);
+      }
     } catch (e) {
-      log(`Close ${name}: ${errorText(e)}`, "error");
+      log(errorText(e), "error");
     }
   };
 
-  // ---- accounts ----
-  const addAccount = async (name: string) => {
+  // ---- adding accounts: sign in, then it closes itself ----
+  const startSignIn = async () => {
     try {
-      await api.addAccount(name);
-      await refreshAccounts();
-      log(`Added ${name}. Log in on its tab.`);
-      openTab(name);
+      const id = await api.beginSignIn();
+      setSignIns((s) => [...s, id]);
+      openTab(id);
+      log("Sign in on the new tab. It closes by itself once you're in.");
     } catch (e) {
-      log(`Add ${name}: ${errorText(e)}`, "error");
+      log(`Sign-in: ${errorText(e)}`, "error");
     }
   };
 
-  const removeAccount = async (name: string) => {
-    setTabs((t) => t.filter((x) => x !== name));
-    if (activeTab === name) setActiveTab(SERVERS_TAB);
+  useEffect(() => {
+    const subs = [
+      listen<[string, Account]>("account-added", async ({ payload: [id, acc] }) => {
+        setSignIns((s) => s.filter((x) => x !== id));
+        dropTab(id);
+        await refreshAccounts();
+        log(`Added @${acc.username}`, "ok", id);
+      }),
+      listen<[string, Account]>("account-duplicate", ({ payload: [id, existing] }) => {
+        setSignIns((s) => s.filter((x) => x !== id));
+        dropTab(id);
+        log(`@${existing.username} is already added`, "error");
+      }),
+      listen<[string, string]>("account-error", ({ payload: [, err] }) => log(`Sign-in: ${err}`, "error")),
+      listen<[string, boolean]>("launched", ({ payload: [id, ok] }) =>
+        ok ? log("Roblox launched", "ok", id) : log("Windows could not open Roblox", "error", id),
+      ),
+    ];
+    return () => subs.forEach((s) => void s.then((f) => f()));
+  }, [log, refreshAccounts]);
+
+  const removeAccount = async (id: string) => {
+    const name = nameOf(id)?.name;
+    dropTab(id);
     try {
-      await api.removeAccount(name);
-      log(`Removed ${name}`);
+      await api.removeAccount(id);
+      log(`Removed ${name ?? "account"}`);
     } catch (e) {
-      log(`Remove ${name}: ${errorText(e)}`, "error");
+      log(`Remove: ${errorText(e)}`, "error");
     }
     await refreshAccounts();
+  };
+
+  // ---- games ----
+  const addGame = async (place: number): Promise<string | null> => {
+    try {
+      const g = await api.gameInfo(place);
+      if (!g) return "No game with that Place ID";
+      setGames((list) => [...list, { placeId: place, name: g.name, iconUrl: g.iconUrl }]);
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
   };
 
   // ---- servers ----
   const markAlive = (list: Server[]) =>
     setStatuses((s) => {
       const n = { ...s };
-      for (const d of list)
-        n[d.id] = { id: d.id, status: "alive", playing: d.playing, maxPlayers: d.maxPlayers, ping: d.ping };
+      for (const d of list) n[d.id] = { id: d.id, status: "alive", playing: d.playing, maxPlayers: d.maxPlayers, ping: d.ping };
       return n;
     });
 
@@ -207,22 +307,33 @@ export default function App() {
     return () => clearInterval(t);
   }, [watchKey, checkWatched]);
 
-  const loadServers = async (reset: boolean) => {
-    const place = Number(placeId);
+  const loadServers = async (reset: boolean, placeOverride?: number, sortOverride?: SortMode) => {
+    const place = placeOverride ?? Number(placeId);
     if (!Number.isInteger(place) || place <= 0) return log("Place ID must be a number", "error");
+    const ascending = (sortOverride ?? sortMode) === "fewest";
     setLoading(true);
     try {
-      const page = await api.listServers(place, reset ? null : cursor);
-      if (reset || place !== loadedPlace) {
+      const fresh = reset || place !== loadedPlace;
+      const page = await api.listServers(place, fresh ? null : cursor, ascending);
+      if (fresh) {
         setServers(page.data);
-        setLoadedPlace(place);
+        if (place !== loadedPlace) {
+          setLoadedPlace(place);
+          const known = games.find((g) => g.placeId === place);
+          setCurrentGame(known ?? null);
+          if (!known)
+            api.gameInfo(place).then((g) => g && setCurrentGame({ placeId: place, name: g.name, iconUrl: g.iconUrl })).catch(() => {});
+        }
       } else {
         setServers((s) => [...s, ...page.data.filter((d) => !s.some((x) => x.id === d.id))]);
       }
       setCursor(page.nextPageCursor ?? null);
       markAlive(page.data);
       log(`Loaded ${page.data.length} servers for place ${place}`);
-      if (reset) void checkWatched(); // a full refresh also re-checks saved/recent
+      if (reset) {
+        void checkWatched(); // a full refresh also re-checks saved/recent
+        if (friends) void fetchFriends();
+      }
     } catch (e) {
       log(`Servers: ${errorText(e)}`, "error");
     } finally {
@@ -230,24 +341,56 @@ export default function App() {
     }
   };
 
+  const changeSort = (m: SortMode) => {
+    const wasAsc = sortMode === "fewest";
+    setSortMode(m);
+    // "Fewest players" is sorted by Roblox, so switching to or from it reloads.
+    if (loadedPlace && wasAsc !== (m === "fewest")) void loadServers(true, loadedPlace, m);
+  };
+
+  const selectGame = (g: SavedGame) => {
+    setPlaceId(String(g.placeId));
+    setActiveTab(SERVERS_TAB);
+    void loadServers(true, g.placeId);
+  };
+
   const toggleSave = (place: number, jobId: string) =>
     setSaved((s) =>
       s.some((w) => w.jobId === jobId) ? s.filter((w) => w.jobId !== jobId) : [{ placeId: place, jobId, at: Date.now() }, ...s],
     );
 
+  // ---- friends (through the primary account) ----
+  const primaryAccount = primary ? byId.get(primary) : undefined;
+  const fetchFriends = async () => {
+    if (!primaryAccount?.userId) return log("Sign in a primary account to see friends", "error");
+    setFriendsLoading(true);
+    try {
+      const list = await api.friendsInGame(primaryAccount.id);
+      setFriends(list);
+      log(`${list.length} friends in a game right now`, "info", primaryAccount.id);
+    } catch (e) {
+      log(`Friends: ${errorText(e)}`, "error", primaryAccount.id);
+    } finally {
+      setFriendsLoading(false);
+    }
+  };
+  useEffect(() => setFriends(null), [primary]);
+
   // ---- joining ----
   const joinTargets = useMemo(() => {
-    if (joinMode === "primary") return primary ? [primary] : [];
-    return primary ? [primary, ...accounts.filter((a) => a !== primary)] : accounts;
-  }, [joinMode, primary, accounts]);
+    const signed = accounts.filter((a) => a.userId);
+    if (joinMode === "primary") return primaryAccount?.userId ? [primaryAccount.id] : [];
+    const rest = signed.filter((a) => a.id !== primary).map((a) => a.id);
+    return primaryAccount?.userId ? [primaryAccount.id, ...rest] : rest;
+  }, [joinMode, primary, primaryAccount, accounts]);
 
   const joinLabel = !accounts.length
     ? "Add an account first"
     : joinMode === "primary"
-      ? primary
-        ? `as ${primary}`
-        : "Pick a primary account"
-      : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}, ${primary ?? "first"} first`;
+      ? primaryAccount?.userId
+        ? `as ${accountName(primaryAccount)}`
+        : "Primary account is not signed in"
+      : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}, primary first`;
 
   const join = async (place: number, jobId: string) => {
     if (joining || !joinTargets.length) return;
@@ -256,12 +399,12 @@ export default function App() {
     setStatuses((s) => (s[jobId] ? s : { ...s, [jobId]: { id: jobId, status: "checking" } }));
     try {
       for (let i = 0; i < joinTargets.length; i++) {
-        const name = joinTargets[i];
+        const id = joinTargets[i];
         try {
-          await api.join(name, place, jobId);
-          log(`${name}: joining ${jobId.slice(0, 8)}…`);
+          await api.join(id, place, jobId);
+          log(`joining ${jobId.slice(0, 8)}…`, "info", id);
         } catch (e) {
-          log(`${name}: ${errorText(e)}`, "error");
+          log(errorText(e), "error", id);
         }
         if (i < joinTargets.length - 1 && gap > 0) await sleep(gap * 1000);
       }
@@ -271,60 +414,62 @@ export default function App() {
   };
 
   // ---- render ----
-  const lockOk = status?.lock.startsWith("held");
   const showingAccount = activeTab !== SERVERS_TAB;
 
   return (
     <div className="flex h-full flex-col">
-      {/* Title bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
-        <div className="flex items-center gap-2">
-          <IrisLogo />
-          <span className="font-semibold tracking-tight">Irish</span>
-          <span className="text-xs text-faint">dev</span>
-        </div>
-        <div className="flex items-center gap-4 text-xs text-muted">
-          <span title={status?.lock}>
-            Lock <span className={lockOk ? "text-good" : "text-bad"}>{status ? status.lock.split(":")[0] : "…"}</span>
-          </span>
-          <span>
-            Clients <span className="font-mono text-ink">{status?.clients ?? 0}</span>
-          </span>
-          <button
-            className={`inline-flex items-center gap-1.5 hover:text-ink ${activityOpen ? "text-ink" : ""}`}
-            onClick={() => setActivityOpen(!activityOpen)}
-          >
-            <PanelIcon width={14} height={14} /> Activity
-          </button>
-        </div>
-      </header>
+      <TitleBar />
 
-      <div
-        className="grid min-h-0 flex-1"
-        style={{ gridTemplateColumns: activityOpen ? "250px minmax(0,1fr) 300px" : "250px minmax(0,1fr)" }}
-      >
-        <AccountList
+      <div className="grid min-h-0 flex-1" style={{ gridTemplateColumns: "232px minmax(0,1fr)" }}>
+        <Sidebar
           accounts={accounts}
+          avatars={avatars}
+          identifying={identifying}
           primary={primary}
-          activeTab={activeTab}
           onPrimary={setPrimary}
           onOpen={openTab}
-          onAdd={addAccount}
+          onSignIn={startSignIn}
+          signingIn={false}
           onRemove={removeAccount}
+          games={games}
+          activePlace={loadedPlace}
+          onSelectGame={selectGame}
+          onAddGame={addGame}
+          onRemoveGame={(id) => setGames((g) => g.filter((x) => x.placeId !== id))}
         />
 
         <main className="flex min-h-0 min-w-0 flex-col">
-          {/* Tabs */}
-          <nav className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto border-b border-line px-3">
-            <TabButton active={!showingAccount} onClick={() => setActiveTab(SERVERS_TAB)}>
-              <ServerIcon width={14} height={14} /> Servers
-            </TabButton>
-            {tabs.map((t) => (
-              <TabButton key={t} active={activeTab === t} onClick={() => setActiveTab(t)} onClose={() => closeTab(t)}>
-                <UserIcon width={14} height={14} /> {t}
-              </TabButton>
-            ))}
-          </nav>
+          <TabStrip>
+            <Tab active={!showingAccount} onClick={() => setActiveTab(SERVERS_TAB)}>
+              <ServerIcon width={13} height={13} /> Servers
+            </Tab>
+            {tabs.map((id) => {
+              const a = byId.get(id);
+              const pending = signIns.includes(id);
+              return (
+                <Tab
+                  key={id}
+                  active={activeTab === id}
+                  accent={a?.color}
+                  onClick={() => setActiveTab(id)}
+                  onClose={() => closeTab(id)}
+                >
+                  {pending ? (
+                    <>
+                      <Spinner width={12} height={12} /> Sign in
+                    </>
+                  ) : a ? (
+                    <>
+                      <Avatar account={a} url={a.userId ? avatars[a.userId] : undefined} size={16} />
+                      <span className="truncate">{accountName(a)}</span>
+                    </>
+                  ) : (
+                    "Account"
+                  )}
+                </Tab>
+              );
+            })}
+          </TabStrip>
 
           <div className="relative min-h-0 flex-1">
             <div className={showingAccount ? "hidden" : "h-full"}>
@@ -332,10 +477,21 @@ export default function App() {
                 placeId={placeId}
                 setPlaceId={setPlaceId}
                 loadedPlace={loadedPlace}
+                game={currentGame}
+                gameSaved={!!loadedPlace && games.some((g) => g.placeId === loadedPlace)}
+                onSaveGame={() => currentGame && setGames((g) => [...g, currentGame])}
                 servers={servers}
                 hasMore={!!cursor}
                 loading={loading}
-                onLoad={loadServers}
+                onLoad={(reset) => void loadServers(reset)}
+                sortMode={sortMode}
+                setSortMode={changeSort}
+                filters={filters}
+                setFilters={setFilters}
+                friends={friends}
+                friendsLoading={friendsLoading}
+                onFetchFriends={() => void fetchFriends()}
+                canFetchFriends={!!primaryAccount?.userId}
                 statuses={statuses}
                 saved={saved}
                 recent={recent}
@@ -354,50 +510,28 @@ export default function App() {
             {/* The account's webview is placed exactly over this box. */}
             <div
               ref={viewRef}
-              className={`absolute inset-0 flex items-center justify-center text-muted ${showingAccount ? "" : "invisible"}`}
+              className={`absolute inset-0 flex items-center justify-center text-xs text-muted ${showingAccount ? "" : "invisible"}`}
             >
               Loading roblox.com…
             </div>
           </div>
-        </main>
 
-        {activityOpen && <ActivityPanel logs={logs} onClose={() => setActivityOpen(false)} onClear={() => setLogs([])} />}
+          {panelOpen && (
+            <BottomPanel
+              logs={logs}
+              height={panelHeight}
+              setHeight={setPanelHeight}
+              onClose={() => setPanelOpen(false)}
+              onClear={() => setLogs([])}
+              nameOf={nameOf}
+            />
+          )}
+        </main>
       </div>
 
-      {!agreed && <Disclaimer onAgree={() => setAgreed(true)} />}
-    </div>
-  );
-}
+      <StatusBar status={status} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} lastLog={logs[0]?.text} />
 
-function TabButton({
-  active,
-  onClick,
-  onClose,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  onClose?: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className={`group -mb-px flex h-9 shrink-0 items-center gap-1 rounded-t-md border px-3 ${
-        active ? "border-line border-b-bg bg-bg text-ink" : "border-transparent text-muted hover:text-ink"
-      }`}
-    >
-      <button className="inline-flex items-center gap-1.5" onClick={onClick}>
-        {children}
-      </button>
-      {onClose && (
-        <button
-          className="ml-1 rounded p-0.5 text-faint hover:bg-surface-2 hover:text-ink"
-          title="Close tab (stays logged in)"
-          onClick={onClose}
-        >
-          <XIcon width={12} height={12} />
-        </button>
-      )}
+      {!agreed && <Disclaimer onAgree={() => setAgreed(true)} />}
     </div>
   );
 }

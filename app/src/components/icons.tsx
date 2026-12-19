@@ -74,9 +74,53 @@ export const PlayIcon = (p: P) => (
   </svg>
 );
 
+export const MinimizeIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M5 12h14" />
+  </svg>
+);
+export const MaximizeIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="5" y="5" width="14" height="14" rx="1" />
+  </svg>
+);
+export const RestoreIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="5" y="8" width="11" height="11" rx="1" />
+    <path d="M8 8V5h11v11h-3" />
+  </svg>
+);
+export const UsersIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20c0-3.5 2.9-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.2.6 3.5 2.8 3.5 6" />
+  </svg>
+);
+export const GamepadIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M7 8h10a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L13 14h-2l-1 1.6A4 4 0 0 1 3 13v-1a4 4 0 0 1 4-4z" />
+    <path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 13.5h.01" />
+  </svg>
+);
+export const ChevronIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+export const TerminalIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="m5 8 4 4-4 4M12 16h7" />
+  </svg>
+);
+export const Spinner = (p: P) => (
+  <svg {...base} {...p} className={`animate-spin ${p.className ?? ""}`}>
+    <path d="M12 3a9 9 0 1 0 9 9" />
+  </svg>
+);
+
 /** Three iris petals with a gold heart. */
 export const IrisLogo = (p: P) => (
-  <svg width={22} height={22} viewBox="0 0 32 32" aria-hidden {...p}>
+  <svg width={18} height={18} viewBox="0 0 32 32" aria-hidden {...p}>
     <g fill="var(--color-iris)">
       <ellipse cx="16" cy="9" rx="5" ry="8" />
       <ellipse cx="16" cy="9" rx="5" ry="8" transform="rotate(120 16 17)" />

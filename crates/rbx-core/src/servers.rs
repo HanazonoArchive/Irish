@@ -47,8 +47,14 @@ pub fn client() -> reqwest::Client {
 }
 
 pub fn servers_url(place_id: u64, cursor: Option<&str>, exclude_full: bool) -> String {
+    servers_url_sorted(place_id, cursor, exclude_full, false)
+}
+
+/// `ascending` = fewest players first (Roblox sorts server-side).
+pub fn servers_url_sorted(place_id: u64, cursor: Option<&str>, exclude_full: bool, ascending: bool) -> String {
+    let order = if ascending { "Asc" } else { "Desc" };
     let mut url = format!(
-        "{API}/{place_id}/servers/Public?sortOrder=Desc&excludeFullGames={exclude_full}&limit=100"
+        "{API}/{place_id}/servers/Public?sortOrder={order}&excludeFullGames={exclude_full}&limit=100"
     );
     if let Some(c) = cursor.filter(|c| !c.is_empty()) {
         url.push_str("&cursor=");
@@ -73,6 +79,23 @@ pub async fn public_servers(
     cursor: Option<&str>,
 ) -> Result<ServerPage, ServerError> {
     fetch_page(client, place_id, cursor, true).await
+}
+
+/// One page of public, non-full servers, in the chosen order.
+pub async fn public_servers_sorted(
+    client: &reqwest::Client,
+    place_id: u64,
+    cursor: Option<&str>,
+    ascending: bool,
+) -> Result<ServerPage, ServerError> {
+    let res = client
+        .get(servers_url_sorted(place_id, cursor, true, ascending))
+        .send()
+        .await?;
+    if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(ServerError::RateLimited);
+    }
+    Ok(res.error_for_status()?.json().await?)
 }
 
 async fn fetch_page(
@@ -184,6 +207,7 @@ mod tests {
         let url = servers_url(1, Some("a+b/c="), true);
         assert!(url.ends_with("&cursor=a%2Bb%2Fc%3D"));
         assert!(servers_url(1, None, false).contains("excludeFullGames=false"));
+        assert!(servers_url_sorted(1, None, true, true).contains("sortOrder=Asc"));
     }
 
     #[test]

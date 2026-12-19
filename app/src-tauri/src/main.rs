@@ -1,25 +1,31 @@
 //! Irish: one window. The app's own UI is the `main` webview; each Roblox
-//! account is a child webview (with its own login folder) laid over the
-//! UI's content area and shown or hidden like a tab.
+//! account is a child webview (its own login folder) laid over the UI's
+//! content area and shown or hidden like a tab.
 //!
 //! Every command that creates or changes webviews is `async`: on Windows,
 //! doing that from a synchronous command deadlocks the event loop.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
+mod webjs;
+
+use accounts::{Account, Store};
+use rbx_core::games::{self, GameInfo};
 use rbx_core::instance::{running_clients, LockState, MultiInstanceGuard};
 use rbx_core::launch;
 use rbx_core::servers::{self, ServerCheck, ServerPage};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::webview::WebviewBuilder;
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Webview, WebviewUrl,
-};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Webview, WebviewUrl};
 
 const ACCOUNT_PREFIX: &str = "acct-";
 const OLD_IDENTIFIER: &str = "dev.hanazono.rbxhub.spike";
+const HOME_URL: &str = "https://www.roblox.com/home";
+const LOGIN_URL: &str = "https://www.roblox.com/login";
 
 struct AppState {
     lock_status: String,
@@ -51,6 +57,21 @@ struct Status {
     clients: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendInGame {
+    user_id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    display_name: String,
+    place_id: Option<u64>,
+    root_place_id: Option<u64>,
+    job_id: Option<String>,
+    #[serde(default)]
+    game: String,
+}
+
 /// Commands may only come from the app's own UI, never from an account tab.
 fn require_main(webview: &Webview) -> Result<(), String> {
     if webview.label() == "main" {
@@ -60,29 +81,23 @@ fn require_main(webview: &Webview) -> Result<(), String> {
     }
 }
 
-fn label_for(name: &str) -> String {
-    format!("{ACCOUNT_PREFIX}{name}")
+fn label_for(id: &str) -> String {
+    format!("{ACCOUNT_PREFIX}{id}")
 }
 
-fn check_name(name: &str) -> Result<(), String> {
-    if launch::is_valid_account_name(name) {
+fn check_id(id: &str) -> Result<(), String> {
+    if launch::is_valid_account_name(id) {
         Ok(())
     } else {
-        Err("Use 1-32 letters, numbers, - or _".into())
+        Err("bad account id".into())
     }
 }
 
-fn profiles_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("profiles");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+async fn sleep_ms(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-/// Logins saved by the old spike build live under its old identifier. Move
+/// Logins saved by the spike build live under its old identifier. Move
 /// them once so nobody has to log in again after the rename.
 fn migrate_old_profiles(app: &AppHandle) {
     let Ok(new_root) = app.path().app_local_data_dir() else { return };
@@ -101,19 +116,20 @@ fn apply_bounds(w: &Webview, b: Bounds) -> tauri::Result<()> {
 }
 
 /// Return the account's webview, creating it (hidden) if needed.
-fn ensure_account_view(app: &AppHandle, name: &str, start: &str) -> Result<Webview, String> {
-    let label = label_for(name);
+/// The bool is true when it was created by this call.
+fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool), String> {
+    let label = label_for(id);
     if let Some(w) = app.get_webview(&label) {
-        return Ok(w);
+        return Ok((w, false));
     }
+    let store = app.state::<Store>();
     let window = app.get_window("main").ok_or("main window missing")?;
-    let data_dir = profiles_dir(app)?.join(name);
     let url = start.parse().map_err(|_| "bad URL")?;
     let emit_app = app.clone();
-    let account = name.to_string();
+    let account = id.to_string();
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-        .data_directory(data_dir)
+        .data_directory(store.profiles.join(id))
         .on_navigation(move |url| {
             if launch::is_player_uri(url.scheme()) {
                 // Hand the launch URI to Windows. Never log or store it:
@@ -129,8 +145,35 @@ fn ensure_account_view(app: &AppHandle, name: &str, start: &str) -> Result<Webvi
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(|e| e.to_string())?;
     w.hide().map_err(|e| e.to_string())?;
-    Ok(w)
+    Ok((w, true))
 }
+
+fn close_view(app: &AppHandle, state: &AppState, id: &str) {
+    {
+        let mut v = state.view.lock().unwrap();
+        if v.visible.as_deref() == Some(id) {
+            v.visible = None;
+        }
+    }
+    if let Some(w) = app.get_webview(&label_for(id)) {
+        let _ = w.close();
+    }
+}
+
+/// Delete a profile folder. WebView2 can hold files briefly after closing.
+async fn delete_profile(app: &AppHandle, id: &str) -> Result<(), String> {
+    let dir = app.state::<Store>().profiles.join(id);
+    for _ in 0..15 {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => sleep_ms(400).await,
+        }
+    }
+    Err("Could not delete the saved login yet. Close Irish and try again.".into())
+}
+
+// ---------------------------------------------------------------- status
 
 #[tauri::command]
 async fn status(webview: Webview, state: State<'_, AppState>) -> Result<Status, String> {
@@ -138,26 +181,77 @@ async fn status(webview: Webview, state: State<'_, AppState>) -> Result<Status, 
     Ok(Status { lock: state.lock_status.clone(), clients: running_clients() })
 }
 
-/// Accounts that have a saved profile folder.
-#[tauri::command]
-async fn list_accounts(webview: Webview, app: AppHandle) -> Result<Vec<String>, String> {
-    require_main(&webview)?;
-    let mut names: Vec<String> = std::fs::read_dir(profiles_dir(&app)?)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| launch::is_valid_account_name(n))
-        .collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    Ok(names)
-}
+// ---------------------------------------------------------------- accounts
 
 #[tauri::command]
-async fn add_account(webview: Webview, app: AppHandle, name: String) -> Result<(), String> {
+async fn list_accounts(webview: Webview, store: State<'_, Store>) -> Result<Vec<Account>, String> {
     require_main(&webview)?;
-    check_name(&name)?;
-    std::fs::create_dir_all(profiles_dir(&app)?.join(&name)).map_err(|e| e.to_string())
+    Ok(store.list())
+}
+
+/// Start adding an account: a fresh profile with roblox.com's login page.
+/// The UI shows it as a tab. When a login is detected the account is saved,
+/// the tab closes and `account-added` fires. Closing the tab first cancels.
+#[tauri::command]
+async fn begin_sign_in(webview: Webview, app: AppHandle, store: State<'_, Store>) -> Result<String, String> {
+    require_main(&webview)?;
+    let id = store.new_pending()?;
+    ensure_view(&app, &id, LOGIN_URL)?;
+
+    let app2 = app.clone();
+    let id2 = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let label = label_for(&id2);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
+        loop {
+            sleep_ms(1500).await;
+            let Some(w) = app2.get_webview(&label) else { return }; // cancelled
+            if tokio::time::Instant::now() > deadline {
+                return;
+            }
+            let Some(who) = webjs::identity(&w).await else { continue };
+
+            let state = app2.state::<AppState>();
+            let store = app2.state::<Store>();
+            if let Some(existing) = store.find_user(who.id) {
+                close_view(&app2, &state, &id2);
+                let _ = delete_profile(&app2, &id2).await;
+                let _ = app2.emit_to("main", "account-duplicate", (id2.clone(), existing));
+                return;
+            }
+            match store.set_identity(&id2, &who) {
+                Ok(acc) => {
+                    // Give WebView2 a moment to write the new login to disk.
+                    sleep_ms(800).await;
+                    close_view(&app2, &state, &id2);
+                    let _ = app2.emit_to("main", "account-added", (id2.clone(), acc));
+                }
+                Err(e) => {
+                    let _ = app2.emit_to("main", "account-error", (id2.clone(), e));
+                }
+            }
+            return;
+        }
+    });
+    Ok(id)
+}
+
+/// The user closed the sign-in tab before logging in: discard it.
+#[tauri::command]
+async fn cancel_sign_in(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+    id: String,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    check_id(&id)?;
+    if store.get(&id).is_some() {
+        return Ok(()); // already finished signing in
+    }
+    close_view(&app, &state, &id);
+    delete_profile(&app, &id).await
 }
 
 /// Close the account's tab and delete its saved login.
@@ -166,51 +260,57 @@ async fn remove_account(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
-    name: String,
+    store: State<'_, Store>,
+    id: String,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    check_name(&name)?;
-    if let Some(w) = app.get_webview(&label_for(&name)) {
-        let _ = w.close();
-    }
-    {
-        let mut v = state.view.lock().unwrap();
-        if v.visible.as_deref() == Some(name.as_str()) {
-            v.visible = None;
-        }
-    }
-    // WebView2 can hold files for a moment after closing; retry briefly.
-    let dir = profiles_dir(&app)?.join(&name);
-    for _ in 0..10 {
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => tokio_sleep(300).await,
-        }
-    }
-    Err("Could not delete the saved login yet. Close the app and try again.".into())
+    check_id(&id)?;
+    close_view(&app, &state, &id);
+    store.forget(&id)?;
+    delete_profile(&app, &id).await
 }
 
-async fn tokio_sleep(ms: u64) {
-    tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms)))
-        .await
-        .ok();
+/// Find out who an older profile (saved before names were tracked) is.
+#[tauri::command]
+async fn refresh_identity(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+    id: String,
+) -> Result<Option<Account>, String> {
+    require_main(&webview)?;
+    check_id(&id)?;
+    let (w, created) = ensure_view(&app, &id, HOME_URL)?;
+    let mut found = None;
+    for _ in 0..12 {
+        if let Some(who) = webjs::identity(&w).await {
+            found = Some(store.set_identity(&id, &who)?);
+            break;
+        }
+        sleep_ms(1500).await;
+    }
+    if created {
+        close_view(&app, &state, &id);
+    }
+    Ok(found)
 }
 
-/// Show an account as the active tab (creating its webview if needed).
+// ---------------------------------------------------------------- tabs
+
 #[tauri::command]
 async fn show_account(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
-    name: String,
+    id: String,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    check_name(&name)?;
-    let target = ensure_account_view(&app, &name, "https://www.roblox.com/home")?;
+    check_id(&id)?;
+    let (target, _) = ensure_view(&app, &id, HOME_URL)?;
     let bounds = {
         let mut v = state.view.lock().unwrap();
-        v.visible = Some(name.clone());
+        v.visible = Some(id.clone());
         v.bounds
     };
     for (label, w) in app.webviews() {
@@ -226,13 +326,8 @@ async fn show_account(
     Ok(())
 }
 
-/// Back to the app's own pages: hide every account tab.
 #[tauri::command]
-async fn hide_accounts(
-    webview: Webview,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+async fn hide_accounts(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     require_main(&webview)?;
     state.view.lock().unwrap().visible = None;
     for (label, w) in app.webviews() {
@@ -249,19 +344,11 @@ async fn close_account_view(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
-    name: String,
+    id: String,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    check_name(&name)?;
-    {
-        let mut v = state.view.lock().unwrap();
-        if v.visible.as_deref() == Some(name.as_str()) {
-            v.visible = None;
-        }
-    }
-    if let Some(w) = app.get_webview(&label_for(&name)) {
-        w.close().map_err(|e| e.to_string())?;
-    }
+    check_id(&id)?;
+    close_view(&app, &state, &id);
     Ok(())
 }
 
@@ -279,33 +366,30 @@ async fn set_view_bounds(
         v.bounds = Some(bounds);
         v.visible.clone()
     };
-    if let Some(name) = visible {
-        if let Some(w) = app.get_webview(&label_for(&name)) {
+    if let Some(id) = visible {
+        if let Some(w) = app.get_webview(&label_for(&id)) {
             apply_bounds(&w, bounds).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
+// ---------------------------------------------------------------- joining
+
 /// Send one account into one exact server. Works without opening its tab.
 #[tauri::command]
-async fn join(
-    webview: Webview,
-    app: AppHandle,
-    name: String,
-    place_id: u64,
-    job_id: String,
-) -> Result<(), String> {
+async fn join(webview: Webview, app: AppHandle, id: String, place_id: u64, job_id: String) -> Result<(), String> {
     require_main(&webview)?;
-    check_name(&name)?;
+    check_id(&id)?;
     let url = launch::join_url(place_id, job_id.trim())?;
-    let existed = app.get_webview(&label_for(&name)).is_some();
-    let w = ensure_account_view(&app, &name, &url)?;
-    if existed {
+    let (w, created) = ensure_view(&app, &id, &url)?;
+    if !created {
         w.navigate(url.parse().map_err(|_| "bad URL")?).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- servers & games
 
 #[tauri::command]
 async fn list_servers(
@@ -313,9 +397,10 @@ async fn list_servers(
     state: State<'_, AppState>,
     place_id: u64,
     cursor: Option<String>,
+    ascending: Option<bool>,
 ) -> Result<ServerPage, String> {
     require_main(&webview)?;
-    servers::public_servers(&state.http, place_id, cursor.as_deref())
+    servers::public_servers_sorted(&state.http, place_id, cursor.as_deref(), ascending.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -333,6 +418,52 @@ async fn check_servers(
         return Err("Too many servers to check at once".into());
     }
     Ok(servers::check_servers(&state.http, place_id, &job_ids, 10).await)
+}
+
+#[tauri::command]
+async fn game_info(webview: Webview, state: State<'_, AppState>, place_id: u64) -> Result<Option<GameInfo>, String> {
+    require_main(&webview)?;
+    games::game_info(&state.http, place_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn avatars(
+    webview: Webview,
+    state: State<'_, AppState>,
+    user_ids: Vec<u64>,
+) -> Result<HashMap<String, String>, String> {
+    require_main(&webview)?;
+    let map = games::avatars(&state.http, &user_ids).await.map_err(|e| e.to_string())?;
+    Ok(map.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+/// Friends of this account who are in a game right now (asked through the
+/// account's own roblox.com tab, so it uses that account's login).
+#[tauri::command]
+async fn friends_in_game(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<FriendInGame>, String> {
+    require_main(&webview)?;
+    check_id(&id)?;
+    let (w, created) = ensure_view(&app, &id, HOME_URL)?;
+    // A fresh view needs its page loaded before scripts can run there.
+    if created {
+        for _ in 0..12 {
+            if webjs::identity(&w).await.is_some() {
+                break;
+            }
+            sleep_ms(1000).await;
+        }
+    }
+    let res = webjs::eval_promise(&w, webjs::FRIENDS_JS, Duration::from_secs(30)).await;
+    if created {
+        close_view(&app, &state, &id);
+    }
+    let v = res?;
+    serde_json::from_value(v).map_err(|e| format!("unexpected answer: {e}"))
 }
 
 fn main() {
@@ -361,20 +492,27 @@ fn main() {
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
+            let root = app.path().app_local_data_dir()?;
+            app.manage(Store::new(&root)?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             status,
             list_accounts,
-            add_account,
+            begin_sign_in,
+            cancel_sign_in,
             remove_account,
+            refresh_identity,
             show_account,
             hide_accounts,
             close_account_view,
             set_view_bounds,
             join,
             list_servers,
-            check_servers
+            check_servers,
+            game_info,
+            avatars,
+            friends_in_game
         ])
         .run(tauri::generate_context!())
         .expect("error while running Irish");
