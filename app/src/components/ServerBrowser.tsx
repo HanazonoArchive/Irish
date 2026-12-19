@@ -59,6 +59,8 @@ type Props = {
   checkLabel: string;
   /** Still fetching the rest of the list in the background. */
   loadingAll: boolean;
+  /** e.g. "cached 2 min ago" */
+  cacheNote: string | null;
   onToggleSave: (placeId: number, jobId: string) => void;
   onForgetRecent: (jobId: string) => void;
 
@@ -288,6 +290,7 @@ export function ServerBrowser(p: Props) {
             <span className="text-[11px] text-faint">
               {p.loadingAll && <Spinner width={11} height={11} className="mr-1 inline" />}
               {visible.length} match · {p.servers.length} {p.loadingAll ? "loading" : "loaded"}
+              {p.cacheNote && !p.loadingAll ? ` · ${p.cacheNote}` : ""}
               {p.viaName ? ` · via ${p.viaName}` : ""}
             </span>
           )}

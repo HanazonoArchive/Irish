@@ -11,6 +11,7 @@ import { StatusBar } from "./components/StatusBar";
 import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
 import { accountName, api, errorText, rateLimitSeconds, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
+import { ageText, clearCache, readCache, writeCache, type CacheEntry } from "./lib/serverCache";
 import { applyTheme, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
 import {
@@ -68,6 +69,15 @@ export default function App() {
   const [nowTick, setNowTick] = useState(Date.now());
   const [loading, setLoading] = useState(false);
   const [loadingAll, setLoadingAll] = useState(false);
+  // When the shown list was fetched, and whether it came from the cache.
+  const [listSavedAt, setListSavedAt] = useState<number | null>(null);
+  const [listFromCache, setListFromCache] = useState(false);
+  const [accountsReady, setAccountsReady] = useState(false);
+  const [minuteTick, setMinuteTick] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setMinuteTick(Date.now()), 20_000);
+    return () => clearInterval(t);
+  }, []);
   // Bumped on every new list; a background loader stops when it changes.
   const listGen = useRef(0);
   const [statuses, setStatuses] = useState<Record<string, LiveStatus>>({});
@@ -139,6 +149,7 @@ export default function App() {
     } catch (e) {
       log(`Accounts: ${errorText(e)}`, "error");
     }
+    setAccountsReady(true);
   }, [log]);
   useEffect(() => void refreshAccounts(), [refreshAccounts]);
 
@@ -380,10 +391,54 @@ export default function App() {
     };
   }, [watchKey, checkWatched, settings.checkEvery]);
 
-  const loadServers = async (reset: boolean, placeOverride?: number, sortOverride?: SortMode) => {
+  const cacheTtl = settings.cacheMinutes * 60_000;
+
+  /** Show a saved list instead of asking Roblox. */
+  const applyCache = (c: CacheEntry) => {
+    listGen.current++; // stops any background loader for the old list
+    setLoadingAll(false);
+    setServers(c.servers);
+    setListVersion((v) => v + 1);
+    setLoadedPlace(c.placeId);
+    setCursor(c.cursor);
+    markAlive(c.servers);
+    setListSavedAt(c.savedAt);
+    setListFromCache(true);
+    const known = games.find((g) => g.placeId === c.placeId);
+    if (known) setCurrentGame(known);
+    else if (c.game) setCurrentGame({ placeId: c.placeId, name: c.game.name, iconUrl: c.game.iconUrl });
+    else {
+      setCurrentGame(null);
+      api.gameInfo(c.placeId).then((g) => g && setCurrentGame({ placeId: c.placeId, name: g.name, iconUrl: g.iconUrl })).catch(() => {});
+    }
+    log(`Showing ${c.servers.length} saved servers for place ${c.placeId} (from ${ageText(c.savedAt)})`);
+  };
+
+  const saveCache = (place: number, ascending: boolean, list: Server[], next: string | null) => {
+    if (cacheTtl <= 0) return;
+    const g = currentGameRef.current;
+    writeCache({
+      placeId: place,
+      ascending,
+      servers: list,
+      cursor: next,
+      savedAt: Date.now(),
+      game: g && g.placeId === place ? { name: g.name, iconUrl: g.iconUrl } : null,
+    });
+  };
+
+  /**
+   * reset: start the list over (vs. fetch the next page).
+   * force: skip the cache (the Refresh button, or the cache expiring).
+   */
+  const loadServers = async (reset: boolean, placeOverride?: number, sortOverride?: SortMode, force = false) => {
     const place = placeOverride ?? Number(placeId);
     if (!Number.isInteger(place) || place <= 0) return log("Place ID must be a number", "error");
     const ascending = (sortOverride ?? sortMode) === "fewest";
+    if (reset && !force) {
+      const cached = readCache(place, ascending, cacheTtl);
+      if (cached) return applyCache(cached);
+    }
     if (Date.now() < cooldownRef.current) return;
     setLoading(true);
     try {
@@ -392,6 +447,8 @@ export default function App() {
       if (fresh) {
         setServers(page.data);
         setListVersion((v) => v + 1);
+        setListSavedAt(Date.now());
+        setListFromCache(false);
         if (place !== loadedPlace) {
           setLoadedPlace(place);
           const known = games.find((g) => g.placeId === place);
@@ -406,8 +463,11 @@ export default function App() {
       markAlive(page.data);
       if (fresh) {
         const gen = ++listGen.current;
-        if (page.nextPageCursor) void loadRest(gen, place, page.nextPageCursor, ascending, page.data.length);
-        else log(`Loaded ${page.data.length} servers for place ${place}`);
+        if (page.nextPageCursor) void loadRest(gen, place, page.nextPageCursor, ascending, page.data);
+        else {
+          log(`Loaded ${page.data.length} servers for place ${place}`);
+          saveCache(place, ascending, page.data, null);
+        }
       }
       if (reset) {
         // A full refresh also re-checks saved/recent, after a short pause.
@@ -427,10 +487,11 @@ export default function App() {
   // Rust side). Waits out a "slow down" and continues. Stops if a new list
   // is loaded, or after MAX_PAGES so huge games don't mean endless requests.
   const MAX_PAGES = 40;
-  const loadRest = async (gen: number, place: number, start: string, ascending: boolean, firstCount: number) => {
+  const loadRest = async (gen: number, place: number, start: string, ascending: boolean, first: Server[]) => {
     let next: string | null = start;
     let pages = 1;
-    let total = firstCount;
+    const all: Server[] = [...first];
+    const seen = new Set(first.map((x) => x.id));
     setLoadingAll(true);
     try {
       while (next && pages < MAX_PAGES && gen === listGen.current) {
@@ -438,7 +499,7 @@ export default function App() {
           const page = await api.listServers(place, next, ascending, viaRef.current);
           if (gen !== listGen.current) return;
           pages++;
-          total += page.data.length;
+          for (const d of page.data) if (!seen.has(d.id)) (seen.add(d.id), all.push(d));
           setServers((s) => {
             const have = new Set(s.map((x) => x.id));
             return [...s, ...page.data.filter((d) => !have.has(d.id))];
@@ -457,13 +518,15 @@ export default function App() {
           await sleep(secs * 1000 + 500);
         }
       }
-      if (gen === listGen.current)
+      if (gen === listGen.current) {
         log(
           next
-            ? `Loaded ${total} servers for place ${place} (stopped at ${MAX_PAGES} pages)`
-            : `Loaded all ${total} servers for place ${place}`,
+            ? `Loaded ${all.length} servers for place ${place} (stopped at ${MAX_PAGES} pages)`
+            : `Loaded all ${all.length} servers for place ${place}`,
           "ok",
         );
+        saveCache(place, ascending, all, next);
+      }
     } finally {
       if (gen === listGen.current) setLoadingAll(false);
     }
@@ -479,6 +542,8 @@ export default function App() {
   const selectGame = (g: SavedGame) => {
     setPlaceId(String(g.placeId));
     setActiveTab(SERVERS_TAB);
+    // Already showing (or still loading) this game: nothing to fetch.
+    if (g.placeId === loadedPlace && (servers.length > 0 || loading || loadingAll)) return;
     void loadServers(true, g.placeId);
   };
 
@@ -561,6 +626,36 @@ export default function App() {
     }
   };
 
+  // ---- cache: refresh when it expires, load the last game on start ----
+  const currentGameRef = useRef(currentGame);
+  currentGameRef.current = currentGame;
+  const loadRef = useRef(loadServers);
+  loadRef.current = loadServers;
+
+  useEffect(() => {
+    if (!loadedPlace || !listSavedAt || cacheTtl <= 0) return;
+    const wait = Math.max(1000, listSavedAt + cacheTtl - Date.now());
+    const t = setTimeout(() => {
+      if (Date.now() < cooldownRef.current) {
+        // Roblox asked us to wait: try again right after.
+        setListSavedAt(Date.now() - cacheTtl + (cooldownRef.current - Date.now()) + 1000);
+        return;
+      }
+      log("Server list is older than the cache time: refreshing");
+      void loadRef.current(true, loadedPlace, undefined, true);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [loadedPlace, listSavedAt, cacheTtl, log]);
+
+  // Wait for accounts so the first request can go through the primary account.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!accountsReady || startedRef.current) return;
+    startedRef.current = true;
+    const place = Number(placeId);
+    if (Number.isInteger(place) && place > 0) void loadRef.current(true, place);
+  }, [accountsReady, placeId]);
+
   // ---- render ----
   const showingAccount = !isAppTab(activeTab);
 
@@ -633,6 +728,10 @@ export default function App() {
                 onClearSaved={() => setSaved([])}
                 onClearRecent={() => setRecent([])}
                 onClearGames={() => setGames([])}
+                onClearCache={() => {
+                  clearCache();
+                  log("Saved server lists cleared");
+                }}
                 onShowDisclaimer={() => setAgreed(false)}
               />
             )}
@@ -651,7 +750,12 @@ export default function App() {
                 bottomInset={panelOpen ? panelHeight : 0}
                 onCopied={(msg) => log(msg, "ok")}
                 viaName={primaryAccount?.userId ? accountName(primaryAccount) : null}
-                onLoad={(reset) => loadServers(reset)}
+                onLoad={(reset) => loadServers(reset, undefined, undefined, reset && Number(placeId) === loadedPlace)}
+                cacheNote={
+                  listSavedAt
+                    ? `${listFromCache ? "cached" : "updated"} ${ageText(listSavedAt, minuteTick)}`
+                    : null
+                }
                 listVersion={listVersion}
                 sortMode={sortMode}
                 setSortMode={changeSort}

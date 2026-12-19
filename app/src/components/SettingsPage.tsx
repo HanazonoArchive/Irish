@@ -8,6 +8,7 @@ type Props = {
   onClearSaved: () => void;
   onClearRecent: () => void;
   onClearGames: () => void;
+  onClearCache: () => void;
   onShowDisclaimer: () => void;
 };
 
@@ -124,6 +125,22 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
               <option value={0}>Never</option>
             </select>
           </Row>
+          <Row label="Keep loaded server lists for" hint="then reload them">
+            <select
+              className="input py-1 text-xs"
+              value={s.cacheMinutes}
+              onChange={(e) => set("cacheMinutes", Number(e.target.value))}
+            >
+              <option value={1}>1 minute</option>
+              <option value={5}>5 minutes</option>
+              <option value={10}>10 minutes</option>
+              <option value={30}>30 minutes</option>
+              <option value={0}>Don't keep</option>
+            </select>
+          </Row>
+          <p className="text-xs text-faint">
+            Reopening Irish or switching back to a game shows its saved server list until it expires, then reloads it.
+          </p>
           <p className="text-xs text-faint">
             Irish asks Roblox for 50 servers at a time and spaces requests apart, so it never sends a burst of requests.
           </p>
@@ -142,6 +159,11 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
           </Row>
           <Row label={`Saved games (${counts.games})`}>
             <button className="btn py-1 text-xs" disabled={!counts.games} onClick={p.onClearGames}>
+              Clear
+            </button>
+          </Row>
+          <Row label="Saved server lists">
+            <button className="btn py-1 text-xs" onClick={p.onClearCache}>
               Clear
             </button>
           </Row>
