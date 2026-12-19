@@ -68,7 +68,7 @@ Useful helper scripts:
 - `.\rcargo.cmd <args>` — Run Cargo using `.toolchain\` (for example `.\rcargo.cmd test --workspace`).
 - `.\rnpm.cmd <args>` — Run npm in `app\` using `.toolchain\`.
 - `.\build-msi.cmd -Test` — Run TypeScript typecheck and Rust workspace tests before building the `.msi` (`-SkipBuild` and `-SkipWebView2` flags are also supported in `tools\build-msi.ps1`).
-- `.\uninstall.cmd` — Removes `.toolchain\`, `target\`, `app\node_modules\`, `app\dist\`, and Irish's saved logins in `%LOCALAPPDATA%`.
+- `.\uninstall.cmd` — Removes `.toolchain\`, `target\`, `dist\`, `app\node_modules\` and `app\dist\`, then asks separately before deleting Irish's saved logins in `%LOCALAPPDATA%` (an installed copy of Irish uses the same logins).
 
 ---
 
