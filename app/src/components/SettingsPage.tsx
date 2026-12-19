@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ACCENTS, BACKGROUNDS, DEFAULT_SETTINGS, type BackgroundId, type Settings } from "../lib/settings";
+import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type Settings, type ThemeId } from "../lib/settings";
 
 type Props = {
   settings: Settings;
@@ -20,47 +20,55 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
         <h1 className="text-lg font-semibold">Settings</h1>
 
         <Group title="Appearance">
+          <Row label="Theme">
+            <div className="grid grid-cols-5 gap-2">
+              {(Object.keys(THEMES) as ThemeId[]).map((id) => {
+                const t = THEMES[id];
+                return (
+                  <button
+                    key={id}
+                    onClick={() => set("theme", id)}
+                    className={`flex items-center gap-2 rounded border px-2 py-1 text-left text-xs ${
+                      s.theme === id ? "border-iris text-ink" : "border-line text-muted hover:text-ink"
+                    }`}
+                  >
+                    <span className="flex size-4 shrink-0 overflow-hidden rounded-sm border border-white/15" style={{ background: t.surface }}>
+                      <span className="mt-auto h-1.5 w-full" style={{ background: t.accent }} />
+                    </span>
+                    <span className="truncate">{t.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
           <Row label="Accent color">
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => set("accent", null)}
+                className={`rounded border px-2 py-0.5 text-xs ${s.accent ? "border-line text-muted hover:text-ink" : "border-iris text-ink"}`}
+              >
+                Theme default
+              </button>
               {ACCENTS.map((a) => (
                 <button
                   key={a.value}
                   title={a.name}
                   onClick={() => set("accent", a.value)}
                   className={`size-6 rounded-full ring-offset-2 ring-offset-surface transition ${
-                    s.accent.toLowerCase() === a.value ? "ring-2 ring-ink" : "hover:scale-110"
+                    s.accent?.toLowerCase() === a.value ? "ring-2 ring-ink" : "hover:scale-110"
                   }`}
                   style={{ background: a.value }}
                 />
               ))}
-              <label className="ml-2 flex items-center gap-2 text-xs text-muted" title="Pick any color">
+              <label className="ml-1 flex items-center gap-2 text-xs text-muted" title="Pick any color">
                 <input
                   type="color"
-                  value={s.accent}
+                  value={themeAccent(s)}
                   onChange={(e) => set("accent", e.target.value)}
                   className="size-6 cursor-pointer rounded border border-line bg-transparent"
                 />
                 Custom
               </label>
-            </div>
-          </Row>
-          <Row label="Background">
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(BACKGROUNDS) as BackgroundId[]).map((id) => {
-                const b = BACKGROUNDS[id];
-                return (
-                  <button
-                    key={id}
-                    onClick={() => set("background", id)}
-                    className={`flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs ${
-                      s.background === id ? "border-iris text-ink" : "border-line text-muted hover:text-ink"
-                    }`}
-                  >
-                    <span className="size-3.5 rounded-sm border border-white/15" style={{ background: b.surface }} />
-                    {b.name}
-                  </button>
-                );
-              })}
             </div>
           </Row>
           <Row label="Interface size" hint={`${Math.round(s.scale * 100)}%`}>
@@ -168,7 +176,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
       <span>
         {label}
         {hint && <span className="ml-2 text-xs text-faint">{hint}</span>}

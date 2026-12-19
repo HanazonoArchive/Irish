@@ -9,6 +9,8 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

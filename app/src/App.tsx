@@ -44,7 +44,7 @@ export default function App() {
   const [filters, setFilters] = usePersistent<Filters>("filters", { lowPing: false, freeSlots: false, friendsOnly: false });
   const [panelOpen, setPanelOpen] = usePersistent("panelOpen", true);
   const [panelHeight, setPanelHeight] = usePersistent("panelHeight", 170);
-  const [storedSettings, setSettings] = usePersistent<Settings>("settings", DEFAULT_SETTINGS);
+  const [storedSettings, setSettings] = usePersistent<Settings>("settings2", DEFAULT_SETTINGS);
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -649,6 +649,7 @@ export default function App() {
                 loading={loading}
                 cooldownLeft={cooldownLeft}
                 bottomInset={panelOpen ? panelHeight : 0}
+                onCopied={(msg) => log(msg, "ok")}
                 viaName={primaryAccount?.userId ? accountName(primaryAccount) : null}
                 onLoad={(reset) => loadServers(reset)}
                 listVersion={listVersion}

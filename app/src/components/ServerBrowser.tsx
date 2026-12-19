@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
+import { describeServer } from "../lib/serverInfo";
 import { usePersistent } from "../lib/storage";
+import { ServerDrawer } from "./ServerDrawer";
+import { ServerTile, TILE_HEIGHT } from "./ServerTile";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
   BookmarkIcon,
@@ -30,6 +33,8 @@ type Props = {
   cooldownLeft: number;
   /** Height of the activity panel floating over the bottom, if open. */
   bottomInset: number;
+  joinLabel: string;
+  onCopied: (what: string) => void;
   /** Account whose login the server list goes through, if any. */
   viaName: string | null;
   onLoad: (reset: boolean) => Promise<void>;
@@ -61,18 +66,14 @@ type Props = {
   setJoinMode: (m: JoinMode) => void;
   gap: number;
   setGap: (n: number) => void;
-  joinLabel: string;
   canJoin: boolean;
   onJoin: (placeId: number, jobId: string) => void;
 };
 
-function pingTone(p?: number | null) {
-  if (p == null) return "bg-line text-muted";
-  return p < 100 ? "bg-good/15 text-good" : p < 200 ? "bg-warn/15 text-warn" : "bg-bad/15 text-bad";
-}
-
 const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
-export const PER_PAGE = 20;
+const COLS = 4;
+const GAP = 8;
+const PAGER_SPACE = 40;
 
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");
@@ -105,15 +106,48 @@ export function ServerBrowser(p: Props) {
     return list;
   }, [p.servers, p.filters, p.sortMode, friendsByJob]);
 
-  // 20 per page. Next fetches another 50 from Roblox only when needed.
+  // As many whole tiles as fit (4 per row); recomputed when the space changes.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [rows, setRows] = useState(3);
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const covered = Math.max(0, p.bottomInset - 12);
+      const h = el.clientHeight - PAGER_SPACE - covered;
+      setRows(Math.max(1, Math.floor((h + GAP) / (TILE_HEIGHT + GAP))));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [p.bottomInset]);
+  const perPage = rows * COLS;
+
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [p.listVersion, p.filters, p.sortMode]);
-  const pageCount = Math.max(1, Math.ceil(visible.length / PER_PAGE));
-  const pageItems = visible.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
-  const canNext = (page + 1) * PER_PAGE < visible.length || p.hasMore;
+  // Keep the same servers in view when the page size changes.
+  const lastPer = useRef(perPage);
+  useEffect(() => {
+    setPage((n) => Math.floor((n * lastPer.current) / perPage));
+    lastPer.current = perPage;
+  }, [perPage]);
+  const pageCount = Math.max(1, Math.ceil(visible.length / perPage));
+  const pageItems = visible.slice(page * perPage, (page + 1) * perPage);
+  const canNext = (page + 1) * perPage < visible.length || p.hasMore;
   const next = async () => {
-    if ((page + 1) * PER_PAGE >= visible.length && p.hasMore) await p.onLoad(false);
+    if ((page + 1) * perPage >= visible.length && p.hasMore) await p.onLoad(false);
     setPage((n) => n + 1);
+  };
+
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openServer = openId ? p.servers.find((x) => x.id === openId) ?? null : null;
+  const gameName = p.game?.name ?? (p.loadedPlace ? `Place #${p.loadedPlace}` : "");
+  const copy = (text: string, what: string) => {
+    navigator.clipboard?.writeText(text).then(
+      () => p.onCopied(`${what} copied`),
+      () => p.onCopied(`Could not copy the ${what.toLowerCase()}`),
+    );
   };
 
   function submitPlace(e: FormEvent) {
@@ -139,7 +173,7 @@ export function ServerBrowser(p: Props) {
   const setFilter = (k: keyof Filters) => p.setFilters({ ...p.filters, [k]: !p.filters[k] });
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {/* Fixed: game + search on one row, joining + filters on the next */}
       <div className="shrink-0 space-y-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-3">
@@ -368,10 +402,10 @@ export function ServerBrowser(p: Props) {
           </div>
         )}
 
-        {/* Server grid: one page, stretched to fit */}
-        <div className="relative min-h-0 flex-1">
+        {/* Server tiles: as many whole tiles as fit, no scrolling */}
+        <div ref={gridRef} className="relative min-h-0 flex-1">
           {pageItems.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line text-center text-xs text-muted">
+            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-md border border-dashed border-line text-center text-xs text-muted">
               <ServerIcon width={18} height={18} />
               <p>
                 {!p.loadedPlace
@@ -384,58 +418,22 @@ export function ServerBrowser(p: Props) {
               </p>
             </div>
           ) : (
-            <div className="grid max-h-full grid-cols-4 auto-rows-[minmax(0,2.75rem)] content-start gap-2">
-              {pageItems.map((s) => {
-                const st = p.statuses[s.id];
-                const gone = st?.status === "gone";
-                const isSaved = savedIds.has(s.id);
-                const fr = friendsByJob.get(s.id);
-                return (
-                  <div
-                    key={s.id}
-                    className={`group flex min-h-0 flex-col justify-center overflow-hidden rounded-lg border bg-surface px-2 py-1 transition-colors hover:border-iris/40 ${
-                      fr ? "border-iris/40" : "border-line"
-                    } ${gone ? "opacity-45 grayscale" : ""}`}
-                  >
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className={`w-12 shrink-0 rounded px-1 py-px text-center font-mono text-[11px] ${pingTone(s.ping)}`}>
-                        {s.ping == null ? "–" : `${s.ping}ms`}
-                      </span>
-                      <span className="w-9 shrink-0 font-mono">
-                        {s.playing}
-                        <span className="text-faint">/{s.maxPlayers}</span>
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-faint" title={s.id}>
-                        {fr ? (
-                          <span className="inline-flex items-center gap-1 text-iris" title={fr.map((f) => f.displayName || f.name).join(", ")}>
-                            <UsersIcon width={11} height={11} />
-                            {fr[0].displayName || fr[0].name}
-                            {fr.length > 1 ? ` +${fr.length - 1}` : ""}
-                          </span>
-                        ) : gone ? (
-                          <span className="text-muted">Ended</span>
-                        ) : (
-                          s.id
-                        )}
-                      </span>
-                      <button
-                        className={`icon-btn size-6 shrink-0 ${isSaved ? "text-gold" : ""}`}
-                        title={isSaved ? "Unsave" : "Save: keep checking this server"}
-                        onClick={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
-                      >
-                        <BookmarkIcon filled={isSaved} width={12} height={12} />
-                      </button>
-                      <button
-                        className="btn shrink-0 px-2 py-0.5 text-xs group-hover:border-iris group-hover:bg-iris-soft"
-                        disabled={gone || !p.canJoin}
-                        onClick={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
-                      >
-                        <PlayIcon width={11} height={11} /> Join
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-4 content-start gap-2">
+              {pageItems.map((s) => (
+                <ServerTile
+                  key={s.id}
+                  server={s}
+                  view={describeServer(s, { saved: savedIds.has(s.id), friends: friendsByJob.get(s.id) })}
+                  gameName={gameName}
+                  gone={p.statuses[s.id]?.status === "gone"}
+                  saved={savedIds.has(s.id)}
+                  canJoin={p.canJoin}
+                  onOpen={() => setOpenId(s.id)}
+                  onJoin={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
+                  onToggleSave={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
+                  onCopy={copy}
+                />
+              ))}
             </div>
           )}
 
@@ -462,6 +460,25 @@ export function ServerBrowser(p: Props) {
           )}
         </div>
       </div>
+
+      {openServer && p.loadedPlace && (
+        <ServerDrawer
+          server={openServer}
+          view={describeServer(openServer, { saved: savedIds.has(openServer.id), friends: friendsByJob.get(openServer.id) })}
+          placeId={p.loadedPlace}
+          gameName={gameName}
+          gameIcon={p.game?.iconUrl}
+          status={p.statuses[openServer.id]}
+          saved={savedIds.has(openServer.id)}
+          canJoin={p.canJoin}
+          joinLabel={p.joinLabel}
+          bottomInset={p.bottomInset}
+          onClose={() => setOpenId(null)}
+          onJoin={() => p.onJoin(p.loadedPlace!, openServer.id)}
+          onToggleSave={() => p.onToggleSave(p.loadedPlace!, openServer.id)}
+          onCopy={copy}
+        />
+      )}
     </div>
   );
 }

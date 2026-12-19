@@ -1,25 +1,38 @@
 @import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 /* Irish palette. Accent and background can be changed in Settings: the app
    overrides these variables on <html>, and everything derived follows. */
 @theme {
-  --color-bg: #0e0d13;
-  --color-surface: #15131c;
-  --color-surface-2: #1c1925;
-  --color-line: #2a2635;
-  --color-ink: #ecebf2;
-  --color-muted: #9a96a8;
-  --color-faint: #6b6779;
-  --color-iris: #8b6cf6;
+  --color-bg: #0e1014;
+  --color-surface: #15181e;
+  --color-surface-2: #1c2028;
+  --color-inset: #0b0d11;
+  --color-line: #252a34;
+  --color-line-strong: #323947;
+  --color-ink: #edeff2;
+  --color-muted: #9ba3b0;
+  --color-faint: #68707d;
+  --color-iris: #c94a43;
   --color-iris-deep: color-mix(in srgb, var(--color-iris) 82%, black);
   --color-iris-soft: color-mix(in srgb, var(--color-iris) 15%, transparent);
   --color-gold: #f2c14e;
   --color-good: #22c55e;
+  --color-deal: #3fb978;
+  --color-caveat: #d99b38;
+
+  /* Ping / score grades (RBX Server Manager) */
+  --color-grade-great: #22c55e;
+  --color-grade-good: #84cc16;
+  --color-grade-fair: #eab308;
+  --color-grade-poor: #f97316;
+  --color-grade-bad: #ef4444;
   --color-warn: #eab308;
   --color-bad: #ef4444;
 
-  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-sans: "Geist Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
 @layer base {
@@ -66,6 +79,19 @@
   }
   .win-btn {
     @apply inline-flex h-full w-11 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-ink;
+  }
+  /* RBX Server Manager tile header: dotted grid on the inset color */
+  .dots {
+    background-color: var(--color-inset);
+    background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--color-line-strong) 45%, transparent) 1px, transparent 0);
+    background-size: 16px 16px;
+  }
+  .srv-chip {
+    @apply rounded border border-line-strong px-1.5 py-px font-mono text-[10px] uppercase tracking-tight text-ink;
+    background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+  }
+  .grade-badge {
+    @apply inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[11px] leading-none font-bold tabular-nums;
   }
   .no-scrollbar {
     scrollbar-width: none;
