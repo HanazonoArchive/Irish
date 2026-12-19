@@ -213,7 +213,6 @@ export function ServerBrowser(p: Props) {
         </section>
 
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="mr-2 text-sm font-semibold">Servers</h2>
             <Segmented
               value={p.sortMode}
               onChange={p.setSortMode}
