@@ -97,7 +97,9 @@ if (-not $SkipBuild) {
     Write-Host "[3/6] Building release binary (target\release\irish.exe)..."
     Push-Location $Root
     try {
-        & $Cargo build --release -p irish
+        # custom-protocol: the UI is served from inside the exe, as in any
+        # installed Tauri app (no dev server, no files next to it).
+        & $Cargo build --release -p irish --features custom-protocol
         if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed (exit $LASTEXITCODE)" }
     } finally { Pop-Location }
 } else {

@@ -5,6 +5,10 @@ version.workspace = true
 license.workspace = true
 description = "Irish: Roblox account and server hub"
 
+[features]
+# Release builds for the installer: serve the UI from inside the exe.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -15,6 +19,7 @@ serde_json.workspace = true
 # "unstable" enables several webviews inside one window (the account tabs).
 tauri = { version = "2", features = ["unstable"] }
 open = "5"
+sysinfo = { version = "0.32", default-features = false, features = ["system", "network"] }
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 
 [target.'cfg(windows)'.dependencies]

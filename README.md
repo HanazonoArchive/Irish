@@ -23,11 +23,19 @@
 - **Ticketed exact-server launches** — Obtains a one-time authentication ticket from each account's own `roblox.com` tab and builds a `roblox-player:` link, even converting ticketless `roblox://` links so joins always start as the chosen account.
 - **Adaptive multi-instance lock** — Holds `ROBLOX_singletonMutex` / `ROBLOX_singletonEvent` on a dedicated thread with automatic fallback across three lock methods (`Standard`, `Event as mutex`, `Mutex only`) and support for Roblox, Bloxstrap, and Fishstrap.
 - **Clients Monitor Wall** — Live Windows DWM thumbnail previews of every running Roblox window, window naming (`Roblox · <account>`), window parking just off-screen, grid tiling, taskbar button hiding, and one-click focus or process termination.
+- **Client watchdog** — Reads each client's own Roblox log to see joins, idle kicks (278), game kicks (267/268) and lost connections (277). It can end a client instead of leaving it stuck on the error screen, and can end clients that got no input for 20 + 1 minutes.
+- **Analytics** — Line graphs of CPU, memory and network, memory and CPU per client, and a side-by-side comparison of the games you played. Open it from Settings and close it like a tab.
+- **Light on memory** — Only the most recently used account pages stay loaded; how many depends on your RAM (never fewer than 2). Account pages open at 80% zoom (adjustable).
 - **10 Themes & Workbench UI** — Ships with all 10 RBX Server Manager themes (`Workbench`, `Cyber Neon`, `Emerald`, `Synthwave`, `Sakura`, `Solar Flare`, `Ocean Abyss`, `Dracula`, `Monochrome`, `Clean Light`), custom accents, and scalable UI zoom.
 
 <p align="center">
   <img src="docs/images/server-inspector.png" alt="Irish Server Inspector drawer with connection breakdown and details" width="49%" />
   <img src="docs/images/settings-multi-instance.png" alt="Irish Settings and Multi-instance configuration" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/clients-watchdog.png" alt="Clients tab: each client shows its game, idle time and any kick or disconnect" width="49%" />
+  <img src="docs/images/analytics.png" alt="Analytics tab with CPU, memory, network and per-client line graphs" width="49%" />
 </p>
 
 ---
@@ -39,7 +47,7 @@
 Download `Irish-<version>-x64.msi` from Releases (or build it yourself below) and double-click it.
 
 When installed, Irish is **immediately ready to use**:
-- Installs `Irish.exe` (with the UI and Geist fonts embedded) alongside `WebView2Loader.dll` into `C:\Program Files\Irish\` (customizable in the setup wizard).
+- Installs `Irish.exe` (a release build with the UI and Geist fonts embedded, no console window) alongside `WebView2Loader.dll` into `C:\Program Files\Irish\` (customizable in the setup wizard).
 - Checks the Windows Registry for the **Microsoft Edge WebView2 Runtime** and silently installs it automatically if missing.
 - Creates **Start Menu** and **Desktop** shortcuts and offers to launch Irish right when setup finishes.
 - Cleanly closes any running `Irish.exe` instance during upgrades or uninstalls via **Installed Apps** / **Programs and Features** (while preserving your saved account profiles under `%LOCALAPPDATA%\dev.hanazono.irish`).
@@ -54,7 +62,7 @@ Everything needed to build from source lives inside a hidden **`.toolchain\`** f
 1. Double-click **`setup.cmd`** (~600 MB download; already-installed components are skipped).
 2. Choose either:
    - **`run-app.cmd`** — Installs UI packages if needed, builds `app/dist`, and starts Irish directly.
-   - **`build-msi.cmd`** — Builds the production UI and release binary (`cargo build --release -p irish`), verifies PE DLL imports via `objdump`, automatically caches portable **WiX Toolset v3.14** and the signed **Microsoft Edge WebView2 Evergreen Bootstrapper** into `.toolchain\`, compiles `tools/wix/irish.wxs.template`, and outputs a ready-to-use **`dist\Irish-<version>-x64.msi`**.
+   - **`build-msi.cmd`** — Builds the production UI and release binary (`cargo build --release -p irish --features custom-protocol`, so the UI is served from inside the exe), verifies PE DLL imports via `objdump`, automatically caches portable **WiX Toolset v3.14** and the signed **Microsoft Edge WebView2 Evergreen Bootstrapper** into `.toolchain\`, compiles `tools/wix/irish.wxs.template`, and outputs a ready-to-use **`dist\Irish-<version>-x64.msi`**.
 
 Useful helper scripts:
 - `.\rcargo.cmd <args>` — Run Cargo using `.toolchain\` (for example `.\rcargo.cmd test --workspace`).
@@ -67,9 +75,10 @@ Useful helper scripts:
 ## Using Irish
 
 - **Window & Settings.** Opens maximized with a custom title bar (drag to move, double-click to maximize). Click the gear icon for **Settings**: 10 color themes, accent color, interface zoom (`80%–120%`), joining behavior, multi-instance configuration, server cache & re-check timers, and data clearing.
+- **Sidebar.** The panel button at the top left hides or shows the accounts & games sidebar. Both lists scroll, the games list never takes more than 40% of the height, and each gets a search box once it has more than 3 entries.
 - **Accounts.** Click **+** in the sidebar to open a *Sign in* tab on `roblox.com`. Once you sign in, the tab closes automatically and saves the account with its display name, `@username`, avatar, and a distinct color. Click an account to set it as **primary** (gold star); double-click or click the tab icon to open its `roblox.com` tab.
 - **Games.** Save Place IDs in the bottom of the sidebar; Irish fetches each game's real name and icon. Click any saved game to load its server list.
-- **Tabs & Memory.** One window holds the **Servers** tab, **Clients** tab, optional **Settings** tab, and any open account tabs (mouse-wheel or drag to scroll the tab strip). Closing an account tab keeps its saved login. Hidden account tabs enter WebView2 low-memory mode and auto-close after 3 minutes of inactivity, reopening on demand.
+- **Tabs & Memory.** One window holds the **Servers** tab, **Clients** tab, optional **Settings** tab, and any open account tabs (mouse-wheel or drag to scroll the tab strip). Closing an account tab keeps its saved login. Turn off *Account tabs in the tab bar* to show only the account you're looking at. Hidden account pages enter WebView2 low-memory mode; the most recently used ones stay loaded so switching back is instant (Auto keeps about an eighth of your RAM's worth, 2 to 12 pages, and only 2 when memory is low; or pick a number in **Settings → Memory**). Pages unused for 30 minutes close and reopen on demand. Account pages open at 80% zoom (**Settings → Appearance**).
 - **Joining.** Choose **Primary** or **All accounts** (joins everyone signed in, primary first, waiting the configured delay between launches). You can join from any server tile, the Server Inspector drawer, a friend's entry, or by pasting a full 36-character Job ID. If a join fails (for example, an account is signed out), Irish opens that account's tab.
 - **Server List, Filters & Friends.** Requests 50 servers at a time, paced at least 1.2 s apart (and routed through your primary account's `roblox.com` tab when signed in to avoid strict anonymous limits). If Roblox returns HTTP 429, Irish honors `Retry-After` (or backs off automatically) and shows a live countdown. Sort by **Most players**, **Fewest**, or **Lowest ping**; filter by **Ping < 100**, **2+ free**, or **Friends** (lists in-game friends with a direct Join button when privacy allows).
 - **Cache & Watchlist.** Full server lists are cached per game/sort for 5 minutes (configurable) and reopened automatically at startup. Bookmark servers to save them; saved servers and the last 8 joined servers are checked every 30 seconds (up to 200 servers per check, paused during rate-limit cooldowns).
@@ -80,6 +89,11 @@ Useful helper scripts:
   - If another tool holds the lock (such as Fishstrap with multi-instance enabled or MultiBloxy), Irish reports it and stays compatible.
   - **Start Roblox** routes launches via *Auto* (registered URI handler with `RobloxPlayerBeta.exe` fallback), *Launcher* (Roblox / Bloxstrap / Fishstrap), or *Direct* (newest `RobloxPlayerBeta.exe` in `Fishstrap`, `Bloxstrap`, or `Roblox` `Versions` folders).
   - Test lock methods or launcher detection standalone via CLI: `.\rcargo.cmd run -p multi-instance -- hold auto` (or `standard`, `event-as-mutex`, `mutex-only`) and `... -- launcher`.
+- **Client watchdog.** Every client card on the Clients tab shows where it is (joining, in game, menu), its idle time, and any disconnect with Roblox's code and message. In **Settings → Client watchdog** choose, for idle kicks, game kicks and lost connections, whether Irish just shows it or ends the process (after a short wait so you can read it). *End clients left idle* ends a client with no input for the idle limit plus a buffer (20 + 1 min by default).
+  - What counts as activity: Roblox kicks after about 20 minutes without keyboard or mouse input to the client; moving the character from a script doesn't reset it. Irish's idle clock counts keys and clicks while a Roblox window is in front and mouse movement over it. It can't see controller input, so leave idle ending off if you play with a controller. Focusing a client from Irish gives it 2 more minutes.
+  - How it knows: each client's log in `%LOCALAPPDATA%\Roblox\logs` (the same files Bloxstrap's activity tracking reads), matched to the process by when it was created. This works with the official client, Bloxstrap and Fishstrap.
+- **Analytics.** **Settings → Analytics → Open Analytics** opens a closable tab: CPU, memory and network for the whole PC, memory and CPU per Roblox client (colored by account), and a table comparing games by time played, average and peak memory, CPU and disconnects. Irish samples every 2 s and keeps the last hour; nothing leaves your PC. Roblox doesn't expose frame rate to other programs, so there's no FPS graph.
+- **Refreshing.** The Load/Refresh button stays disabled until the current load (including the background full-list load) finishes.
 - **Activity.** Resizable terminal-style log docked at the bottom; toggle it anytime from the status bar.
 
 ---
@@ -123,16 +137,19 @@ Irish builds on open-source community tools, documented Windows/Roblox behaviors
 - **[HanazonoArchive/SwitchNext](https://github.com/HanazonoArchive/SwitchNext)** — Dark workbench interface styling.
 
 ### Multi-Instance, Launcher & Protocol Research
-- **MultiBlox** & **RIFT** — *Standard* multi-instance method: holding `ROBLOX_singletonMutex` as an owned mutex and `ROBLOX_singletonEvent` as a manual-reset non-signalled event (`crates/rbx-core/src/instance.rs`).
-- **MultiBloxy** — *Event as mutex* fallback method: holding both `ROBLOX_singletonMutex` and `ROBLOX_singletonEvent` as mutexes so the client's event check receives a handle-type error (`ERROR_INVALID_HANDLE`).
-- **Fishstrap** & **Roblox Account Manager** — *Mutex only* method (`ROBLOX_singletonMutex` alone) and multi-instance watcher coexistence behavior.
+- **[MultiBlox](https://github.com/luxbiter/multiblox)** (luxbiter) & **[RIFT](https://riftgg.com/roblox-multi-instance/)** — *Standard* multi-instance method, holding the objects on a dedicated thread because mutex ownership is per-thread, and abandoned-lock recovery: holding `ROBLOX_singletonMutex` as an owned mutex and `ROBLOX_singletonEvent` as a manual-reset non-signalled event (`crates/rbx-core/src/instance.rs`).
+- **[MultiBloxy](https://github.com/Zgoly/MultiBloxy)** (Zgoly) — *Event as mutex* fallback method: holding both `ROBLOX_singletonMutex` and `ROBLOX_singletonEvent` as mutexes so the client's event check receives a handle-type error (`ERROR_INVALID_HANDLE`).
+- **[Fishstrap](https://github.com/fishstrap/fishstrap)** & **Roblox Account Manager** — *Mutex only* method; Fishstrap's multi-instance watcher holding `ROBLOX_singletonMutex` (documented on [DeepWiki](https://deepwiki.com/fishstrap/fishstrap/6.2-multi-instance-management)); RIFT's comparison table of which tools hold which objects (`ROBLOX_singletonMutex` alone) and multi-instance watcher coexistence behavior.
+- **[Bloxstrap](https://github.com/bloxstraplabs/bloxstrap)** — [v2.10.0 release notes](https://bloxstraplabs.com/versions/2.10.0) (multi-instance option removed because Roblox broke it), and the wiki page [*A deep dive on how the Roblox bootstrapper works*](https://github.com/pizzaboxer/bloxstrap/wiki/A-deep-dive-on-how-the-Roblox-bootstrapper-works) (install layout under `Versions`, and launch links passed to `RobloxPlayerBeta.exe` unchanged since March 2024).
 - **Bloxstrap** & **Fishstrap** — Custom launcher detection via `roblox-player\shell\open\command` registry keys, `Versions` directory resolution, and post-March 2024 `RobloxPlayerBeta.exe` direct URI argument compatibility (`crates/rbx-core/src/player.rs`).
 - **Roblox Authentication Ticket & URI Protocol** — Handling `POST https://auth.roblox.com/v1/authentication-ticket` (`x-csrf-token` retry, JSON `{}` body to avoid HTTP 415, same-site `auth.roblox.com` fallback when CORS blocks cross-site `RBXAuthenticationNegotiation`) and re-ticketed `roblox://experiences/start` interception (`app/src-tauri/src/webjs.rs`, `crates/rbx-core/src/launch.rs`).
+- **Client watchdog research** — Log lines Irish follows come from Bloxstrap's [`ActivityWatcher.cs`](https://github.com/bloxstraplabs/bloxstrap/blob/main/Bloxstrap/Integrations/ActivityWatcher.cs) (`! Joining game`, `Replicator created`, `leaveUGCGameInternal`, and finding the newest Player log right after launch) and from client logs posted in the Roblox DevForum thread [*Roblox silently loses connection without notice*](https://devforum.roblox.com/t/roblox-silently-loses-connection-without-notice-or-rejoin-option/2474415) and [vinegarhq/sober#1621](https://github.com/vinegarhq/sober/issues/1621) (`Sending disconnect with reason`, `Lost connection with reason`, `Connection lost - Cannot contact server`). The 20-minute idle rule and what resets it come from DevForum threads such as [*Wait time to kick idle players*](https://devforum.roblox.com/t/wait-time-to-kick-idle-players/935173), [*Anti AFK kick system*](https://devforum.roblox.com/t/anti-afk-kick-system/3119216) and [*Turning off 20 minute disconnect*](https://devforum.roblox.com/t/turning-off-20-minute-disconnect/865750). Disconnect codes (267 kick, 277 lost connection, 278 idle) follow Roblox staff's explanation in [this DevForum reply](https://devforum.roblox.com/t/constant-random-disconnecting-upon-game-join-attempt-followed-by-false-device-launch-message/3364409) and community code lists such as [Bloxodes](https://bloxodes.com/catalog/roblox-errors-and-fixes).
 - **Roblox Public Web APIs** — Server listings (`games.roblox.com`), universe & place metadata (`apis.roblox.com`), icons and avatar headshots (`thumbnails.roblox.com`), and authenticated friends/presence (`users.roblox.com`, `friends.roblox.com`, `presence.roblox.com`).
 
 ### Platform APIs, Libraries & Tooling
 - **Microsoft Edge WebView2 COM APIs** — `ICoreWebView2_18::LaunchingExternalUriScheme` (origin-checked external protocol handling), `ICoreWebView2_19::SetMemoryUsageTargetLevel` (low-memory mode for background accounts), and the Microsoft Edge WebView2 Evergreen Bootstrapper (`webview2-com`, `WebView2Loader.dll`).
-- **Windows Desktop & Shell APIs** — Desktop Window Manager (`DwmRegisterThumbnail`, `DwmUpdateThumbnailProperties`, `DwmQueryThumbnailSourceSize`) for live window previews, `ITaskbarList` (`DeleteTab` / `AddTab`) for taskbar hiding, Win32 kernel synchronization (`CreateMutexW`, `CreateEventW`, `WaitForSingleObject`), and window management (`EnumWindows`, `SetWindowPos`, `SetWindowTextW`) via `windows` and `windows-sys`.
+- **Windows Desktop & Shell APIs** — `GetLastInputInfo`, `GetForegroundWindow` and `WindowFromPoint` for the per-client idle clock; Desktop Window Manager (`DwmRegisterThumbnail`, `DwmUpdateThumbnailProperties`, `DwmQueryThumbnailSourceSize`) for live window previews, `ITaskbarList` (`DeleteTab` / `AddTab`) for taskbar hiding, Win32 kernel synchronization (`CreateMutexW`, `CreateEventW`, `WaitForSingleObject`), and window management (`EnumWindows`, `SetWindowPos`, `SetWindowTextW`) via `windows` and `windows-sys`.
+- **Charts** — The Analytics graphs follow a data-visualization method (fixed series colors, one axis per chart, crosshair readout) and are drawn as plain SVG, no chart library.
 - **Application Stack** — [Tauri v2](https://tauri.app/), Rust, React, TypeScript, Tailwind CSS v4, Vite, and the [Geist](https://vercel.com/font) font family (`@fontsource-variable/geist`, `@fontsource-variable/geist-mono`).
 - **Rust Crates** — `tauri`, `rbx-core`, `webview2-com`, `windows`, `windows-sys`, `windows-core`, `tokio`, `reqwest` (`rustls-tls`), `serde`, `serde_json`, `sysinfo`, `thiserror`, `open`.
 - **Portable Build & Installer Toolchain** — Rust (`x86_64-pc-windows-gnu`), [WinLibs MinGW-w64](https://winlibs.com/) by Brecht Sanders, [Node.js](https://nodejs.org/), and [WiX Toolset v3.14](https://wixtoolset.org/).

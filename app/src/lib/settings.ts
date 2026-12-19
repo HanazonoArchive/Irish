@@ -25,7 +25,21 @@ export type Settings = {
   cacheMinutes: number; // keep server lists this long between loads, 0 = off
   nameWindows: boolean; // title Roblox windows "Roblox · <account>"
   hideTaskbar: boolean; // remove Roblox windows' taskbar buttons
+  showAccountTabs: boolean; // account tabs in the tab bar
+  sidebarHidden: boolean; // accounts & games sidebar folded away
+  accountZoom: number; // zoom for roblox.com account pages, 0.5 to 1.25
+  keepLoaded: number; // account pages kept loaded, 0 = from PC memory
+  idleEnd: boolean; // end clients with no input past idleMinutes + idleBuffer
+  idleMinutes: number;
+  idleBuffer: number;
+  onIdleKick: ClientAction;
+  onKick: ClientAction;
+  onLost: ClientAction;
+  endDelay: number; // seconds after a disconnect before ending the client
 };
+
+/** What to do when a client is idle-kicked, kicked or disconnected. */
+export type ClientAction = "notify" | "end";
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "workbench",
@@ -38,7 +52,33 @@ export const DEFAULT_SETTINGS: Settings = {
   cacheMinutes: 5,
   nameWindows: true,
   hideTaskbar: false,
+  showAccountTabs: true,
+  sidebarHidden: false,
+  accountZoom: 0.8,
+  keepLoaded: 0,
+  idleEnd: false,
+  idleMinutes: 20,
+  idleBuffer: 1,
+  onIdleKick: "notify",
+  onKick: "notify",
+  onLost: "notify",
+  endDelay: 5,
 };
+
+/** The part of the settings the Rust side uses (see monitor.rs Prefs). */
+export function backendPrefs(s: Settings) {
+  return {
+    accountZoom: s.accountZoom,
+    keepLoaded: s.keepLoaded,
+    idleEnd: s.idleEnd,
+    idleMinutes: s.idleMinutes,
+    idleBuffer: s.idleBuffer,
+    onIdleKick: s.onIdleKick,
+    onKick: s.onKick,
+    onLost: s.onLost,
+    endDelay: s.endDelay,
+  };
+}
 
 type Palette = {
   name: string;

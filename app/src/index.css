@@ -93,6 +93,9 @@
   .grade-badge {
     @apply inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[11px] leading-none font-bold tabular-nums;
   }
+  .scroll-thin {
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
   .no-scrollbar {
     scrollbar-width: none;
   }

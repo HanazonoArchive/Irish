@@ -74,6 +74,57 @@ export type ClientInfo = {
   memoryMb: number;
   window: "open" | "minimized" | "none";
   parked: boolean;
+  watch?: ClientWatch | null;
+};
+
+export type DisconnectKind = "idle" | "kicked" | "lost" | "left" | "other";
+export type ClientWatch = {
+  phase: "starting" | "joining" | "in-game" | "menu" | "disconnected";
+  placeId?: number | null;
+  jobId?: string | null;
+  disconnect?: DisconnectKind | null;
+  code?: number | null;
+  message?: string | null;
+  idleSecs?: number | null;
+  endingIn?: number | null;
+  hasLog: boolean;
+  cpu: number;
+};
+export type ClientEvent = {
+  pid: number;
+  kind: DisconnectKind;
+  code?: number | null;
+  message?: string | null;
+  action: string;
+};
+
+export type Sample = {
+  t: number;
+  cpu: number;
+  memUsedMb: number;
+  memTotalMb: number;
+  netDownKbps: number;
+  netUpKbps: number;
+  clients: { pid: number; cpu: number; memMb: number; placeId?: number | null }[];
+};
+export type GameStat = {
+  placeId: number;
+  seconds: number;
+  avgCpu: number;
+  avgMemMb: number;
+  peakMemMb: number;
+  sessions: number;
+  idleKicks: number;
+  kicks: number;
+  lost: number;
+};
+export type Analytics = {
+  samples: Sample[];
+  games: GameStat[];
+  system?: { cpuName: string; cores: number; totalMemMb: number; availableMemMb: number } | null;
+  pagesLoaded: number;
+  pageLimit: number;
+  autoPageLimit: number;
 };
 
 export type Bounds = { x: number; y: number; width: number; height: number };
@@ -81,6 +132,8 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 export const api = {
   status: () => invoke<Status>("status"),
   multiInfo: () => invoke<MultiInfo>("multi_info"),
+  analytics: (since: number) => invoke<Analytics>("analytics", { since }),
+  setPrefs: (prefs: Record<string, unknown>) => invoke<void>("set_prefs", { prefs }),
   setMulti: (method: LockMethod | null, route: LaunchRoute, resetFailed = false) =>
     invoke<void>("set_multi", { method, route, resetFailed }),
   listAccounts: () => invoke<Account[]>("list_accounts"),

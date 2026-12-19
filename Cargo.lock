@@ -1444,6 +1444,7 @@ dependencies = [
  "rbx-core",
  "serde",
  "serde_json",
+ "sysinfo",
  "tauri",
  "tauri-build",
  "tokio",

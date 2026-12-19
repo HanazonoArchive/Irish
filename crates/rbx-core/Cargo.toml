@@ -8,7 +8,7 @@ description = "Shared logic: multi-instance lock, server list API, launch helper
 [dependencies]
 serde.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-sysinfo = { version = "0.32", default-features = false, features = ["system"] }
+sysinfo = { version = "0.32", default-features = false, features = ["system", "network"] }
 thiserror = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 serde_json.workspace = true
@@ -19,6 +19,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Dwm",
 ] }

@@ -208,9 +208,20 @@ export function ServerBrowser(p: Props) {
               value={p.placeId}
               onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
             />
-            <button type="submit" className="btn btn-primary py-1" disabled={!p.placeId || p.loading || p.cooldownLeft > 0}>
+            <button
+              type="submit"
+              className="btn btn-primary py-1"
+              disabled={!p.placeId || p.loading || p.loadingAll || p.cooldownLeft > 0}
+              title={p.loading || p.loadingAll ? "Wait for this load to finish" : undefined}
+            >
               <RefreshIcon width={13} height={13} className={p.loading || p.loadingAll ? "animate-spin" : ""} />
-              {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh" : "Load"}
+              {p.loading || p.loadingAll
+                ? p.loadedPlace && String(p.loadedPlace) === p.placeId
+                  ? "Refreshing…"
+                  : "Loading…"
+                : p.loadedPlace && String(p.loadedPlace) === p.placeId
+                  ? "Refresh"
+                  : "Load"}
             </button>
           </form>
           <form onSubmit={submitJob} className="flex min-w-0 flex-1 gap-2">

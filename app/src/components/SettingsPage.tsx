@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { Logo } from "./icons";
 import { MultiInstance } from "./MultiInstance";
-import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type Settings, type ThemeId } from "../lib/settings";
+import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type ClientAction, type Settings, type ThemeId } from "../lib/settings";
 
 type Props = {
   settings: Settings;
@@ -13,10 +13,23 @@ type Props = {
   onClearGames: () => void;
   onClearCache: () => void;
   onShowDisclaimer: () => void;
+  onOpenAnalytics: () => void;
 };
+
+const ACTIONS: { id: ClientAction; name: string }[] = [
+  { id: "notify", name: "Show it" },
+  { id: "end", name: "End the process" },
+];
 
 export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings({ ...s, [k]: v });
+  const [autoPages, setAutoPages] = useState<{ auto: number; ram: number } | null>(null);
+  useEffect(() => {
+    api
+      .analytics(Date.now())
+      .then((a) => setAutoPages({ auto: a.autoPageLimit, ram: Math.round((a.system?.totalMemMb ?? 0) / 1024) }))
+      .catch(() => {});
+  }, []);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -86,6 +99,29 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
               className="w-56 accent-iris"
             />
           </Row>
+          <Row label="Account page zoom" hint={`${Math.round(s.accountZoom * 100)}% · roblox.com tabs`}>
+            <input
+              type="range"
+              min={0.5}
+              max={1.25}
+              step={0.05}
+              value={s.accountZoom}
+              onChange={(e) => set("accountZoom", Number(e.target.value))}
+              className="w-56 accent-iris"
+            />
+          </Row>
+          <Toggle
+            label="Accounts & games sidebar"
+            hint="Also toggled by the panel button at the top left."
+            value={!s.sidebarHidden}
+            onChange={(v) => set("sidebarHidden", !v)}
+          />
+          <Toggle
+            label="Account tabs in the tab bar"
+            hint="Off: only the account you're looking at gets a tab. Open others from the sidebar."
+            value={s.showAccountTabs}
+            onChange={(v) => set("showAccountTabs", v)}
+          />
         </Group>
 
         <Group title="Joining">
@@ -101,6 +137,93 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             value={s.showPromptTab}
             onChange={(v) => set("showPromptTab", v)}
           />
+        </Group>
+
+        <Group title="Client watchdog">
+          <Toggle
+            label="End clients left idle"
+            hint={`Roblox kicks players after 20 minutes without keyboard or mouse input and leaves the client on the error screen. With this on, Irish ends a client with no input for ${s.idleMinutes} + ${s.idleBuffer} min.`}
+            value={s.idleEnd}
+            onChange={(v) => set("idleEnd", v)}
+          />
+          {s.idleEnd && (
+            <Row label="Idle limit" hint={`ends after ${s.idleMinutes + s.idleBuffer} min without input`}>
+              <span className="flex items-center gap-2 text-xs text-muted">
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  className="input w-16 py-1 text-xs"
+                  value={s.idleMinutes}
+                  onChange={(e) => set("idleMinutes", Math.max(1, Math.min(240, Number(e.target.value) || 20)))}
+                />
+                min + buffer
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  className="input w-14 py-1 text-xs"
+                  value={s.idleBuffer}
+                  onChange={(e) => set("idleBuffer", Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
+                />
+                min
+              </span>
+            </Row>
+          )}
+          <Row label="When Roblox idle-kicks a client" hint="error 278">
+            <ActionPick value={s.onIdleKick} onChange={(v) => set("onIdleKick", v)} />
+          </Row>
+          <Row label="When a game kicks a client" hint="267, 268">
+            <ActionPick value={s.onKick} onChange={(v) => set("onKick", v)} />
+          </Row>
+          <Row label="When a client loses its connection" hint="277, 266">
+            <ActionPick value={s.onLost} onChange={(v) => set("onLost", v)} />
+          </Row>
+          <Row label="Wait before ending" hint="so you can read the message">
+            <select className="input py-1 text-xs" value={s.endDelay} onChange={(e) => set("endDelay", Number(e.target.value))}>
+              {[0, 5, 15, 30, 60].map((n) => (
+                <option key={n} value={n}>
+                  {n ? `${n} seconds` : "No wait"}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <p className="text-xs text-faint">
+            Irish reads each client's own log in <code className="font-mono">%LOCALAPPDATA%\Roblox\logs</code> to see joins,
+            kicks and lost connections, so it works with the official client, Bloxstrap and Fishstrap. Its idle clock counts
+            keys and clicks while a Roblox window is in front, and mouse movement over it. Scripted moves in the game don't
+            count for Roblox either. A controller isn't seen by Irish, so leave idle ending off if you play with one. Bringing
+            a client up from Irish gives it 2 more minutes.
+          </p>
+        </Group>
+
+        <Group title="Memory">
+          <Row
+            label="Account pages kept loaded"
+            hint={autoPages ? `Auto keeps ${autoPages.auto} on this PC (${autoPages.ram} GB RAM)` : undefined}
+          >
+            <select className="input py-1 text-xs" value={s.keepLoaded} onChange={(e) => set("keepLoaded", Number(e.target.value))}>
+              <option value={0}>Auto (from your RAM)</option>
+              {[2, 3, 4, 6, 8, 10, 12].map((n) => (
+                <option key={n} value={n}>
+                  {n} pages
+                </option>
+              ))}
+            </select>
+          </Row>
+          <p className="text-xs text-faint">
+            Each roblox.com page uses about 150–300 MB. The most recently used pages stay loaded so switching back doesn't
+            reload them; older ones close and reload when opened. Auto spends about an eighth of your RAM on them, never fewer
+            than 2, and drops to 2 when memory is running low.
+          </p>
+        </Group>
+
+        <Group title="Analytics">
+          <Row label="PC and game telemetry" hint="CPU, memory, network and per-game comparisons, as line graphs">
+            <button className="btn py-1 text-xs" onClick={p.onOpenAnalytics}>
+              Open Analytics
+            </button>
+          </Row>
         </Group>
 
         <Group title="Multi-instance">
@@ -232,6 +355,11 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
                 MultiBloxy (Event as mutex), Fishstrap &amp; Roblox Account Manager (Mutex only)
               </li>
               <li>
+                <span className="text-ink">Client watchdog:</span> log lines from Bloxstrap's ActivityWatcher and
+                client logs shared on the Roblox DevForum and in Sober's issue tracker; idle-kick rules from DevForum
+                threads; disconnect codes from Roblox staff replies and community code lists
+              </li>
+              <li>
                 <span className="text-ink">Launchers &amp; Windows APIs:</span> Bloxstrap &amp; Fishstrap launcher
                 handling, Roblox authentication tickets, Microsoft Edge WebView2 COM, Windows DWM thumbnails &amp;{" "}
                 <code className="font-mono text-[11px]">ITaskbarList</code>
@@ -306,5 +434,21 @@ function Toggle({ label, hint, value, onChange }: { label: string; hint?: string
         <span className={`absolute top-0.5 size-4 rounded-full bg-white transition-all ${value ? "left-[18px]" : "left-0.5"}`} />
       </button>
     </label>
+  );
+}
+
+function ActionPick({ value, onChange }: { value: ClientAction; onChange: (v: ClientAction) => void }) {
+  return (
+    <div className="flex overflow-hidden rounded border border-line">
+      {ACTIONS.map((a) => (
+        <button
+          key={a.id}
+          onClick={() => onChange(a.id)}
+          className={`border-l border-line px-2.5 py-1 text-xs first:border-l-0 ${a.id === value ? "bg-iris text-white" : "text-muted hover:text-ink"}`}
+        >
+          {a.name}
+        </button>
+      ))}
+    </div>
   );
 }

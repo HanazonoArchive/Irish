@@ -2,13 +2,14 @@
 //! so each open account page is a separate set of WebView2 processes.
 //!
 //! - Hidden pages are put in WebView2's low-memory mode.
-//! - Pages nobody has used for a while (and that aren't on screen) are
-//!   closed; they reopen on demand, a few seconds slower the first time.
+//! - Only the most recently used pages stay loaded; how many depends on the
+//!   PC's memory (see `page_limit` in main.rs). Others close and reopen on
+//!   demand, a few seconds slower the first time.
 
 use std::time::Duration;
 
-/// Hidden account pages unused this long are closed.
-pub const IDLE_CLOSE: Duration = Duration::from_secs(180);
+/// Hidden account pages unused this long close even when there's room.
+pub const IDLE_CLOSE: Duration = Duration::from_secs(30 * 60);
 
 /// Ask WebView2 to use as little memory as it can while `low` is set.
 #[cfg(windows)]

@@ -1,19 +1,20 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Analytics } from "./components/Analytics";
 import { BottomPanel } from "./components/BottomPanel";
 import { ClientsPage } from "./components/ClientsPage";
 import { Disclaimer } from "./components/Disclaimer";
-import { GearIcon, MonitorIcon, ServerIcon, Spinner } from "./components/icons";
+import { ChartIcon, GearIcon, MonitorIcon, ServerIcon, Spinner } from "./components/icons";
 import { ServerBrowser } from "./components/ServerBrowser";
 import { SettingsPage } from "./components/SettingsPage";
 import { Avatar, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
-import { accountName, api, errorText, rateLimitSeconds, type Account, type ClientInfo, type FriendInGame, type Server, type Status } from "./lib/api";
+import { accountName, api, errorText, rateLimitSeconds, type Account, type ClientEvent, type ClientInfo, type FriendInGame, type Server, type Status } from "./lib/api";
 import { ageText, clearCache, readCache, writeCache, type CacheEntry } from "./lib/serverCache";
-import { applyTheme, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
+import { applyTheme, backendPrefs, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
 import {
   RECENT_LIMIT,
@@ -29,7 +30,8 @@ import {
 const SERVERS_TAB = "__servers__";
 const SETTINGS_TAB = "__settings__";
 const CLIENTS_TAB = "__clients__";
-const isAppTab = (t: string) => t === SERVERS_TAB || t === SETTINGS_TAB || t === CLIENTS_TAB;
+const ANALYTICS_TAB = "__analytics__";
+const isAppTab = (t: string) => t === SERVERS_TAB || t === SETTINGS_TAB || t === CLIENTS_TAB || t === ANALYTICS_TAB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
@@ -50,7 +52,14 @@ export default function App() {
   const [storedSettings, setSettings] = usePersistent<Settings>("settings2", DEFAULT_SETTINGS);
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [clients, setClients] = useState<ClientInfo[]>([]);
+
+  // Settings the Rust side needs (zoom, pages kept loaded, client watchdog).
+  const prefsKey = JSON.stringify(backendPrefs(settings));
+  useEffect(() => {
+    api.setPrefs(JSON.parse(prefsKey)).catch(() => {});
+  }, [prefsKey]);
 
   // ---- session state ----
   const [status, setStatus] = useState<Status | null>(null);
@@ -96,6 +105,11 @@ export default function App() {
   }, []);
 
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const gameNames = useMemo(() => {
+    const m = new Map<number, string>(games.map((g) => [g.placeId, g.name]));
+    if (currentGame) m.set(currentGame.placeId, currentGame.name);
+    return m;
+  }, [games, currentGame]);
   const nameOf = useCallback(
     (id: string) => {
       const a = byId.get(id);
@@ -297,14 +311,20 @@ export default function App() {
 
   const openClients = () => setActiveTab(CLIENTS_TAB);
 
+  const openAnalytics = () => {
+    setAnalyticsOpen(true);
+    setActiveTab(ANALYTICS_TAB);
+  };
+
   const openSettings = () => {
     setSettingsOpen(true);
     setActiveTab(SETTINGS_TAB);
   };
 
   const closeTab = async (id: string) => {
-    if (id === SETTINGS_TAB) {
-      setSettingsOpen(false);
+    if (id === SETTINGS_TAB || id === ANALYTICS_TAB) {
+      if (id === SETTINGS_TAB) setSettingsOpen(false);
+      else setAnalyticsOpen(false);
       setActiveTab((cur) => (cur === id ? SERVERS_TAB : cur));
       return;
     }
@@ -356,9 +376,16 @@ export default function App() {
         if (ok) log("Roblox launched", "ok", id);
       }),
       listen<[string, string, "info" | "ok" | "error"]>("multi-log", ({ payload: [id, text, level] }) => log(text, level, id)),
+      listen<[string | null, ClientEvent]>("client-event", ({ payload: [id, e] }) => {
+        const what =
+          e.kind === "idle" ? "Idle-kicked" : e.kind === "kicked" ? "Kicked" : e.kind === "lost" ? "Lost connection" : "Disconnected";
+        const detail = [e.code ? `code ${e.code}` : "", e.message ?? ""].filter(Boolean).join(", ");
+        log(`Client ${e.pid}: ${what}${detail ? ` (${detail})` : ""}, ${e.action}`, "error", id ?? undefined);
+        setTimeout(() => void refreshClients(), 300);
+      }),
     ];
     return () => subs.forEach((s) => void s.then((f) => f()));
-  }, [log, refreshAccounts]);
+  }, [log, refreshAccounts, refreshClients]);
 
   const removeAccount = async (id: string) => {
     const name = nameOf(id)?.name;
@@ -704,10 +731,20 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar onSettings={openSettings} />
+      <TitleBar
+        onSettings={openSettings}
+        sidebarHidden={settings.sidebarHidden}
+        onToggleSidebar={() => setSettings({ ...settings, sidebarHidden: !settings.sidebarHidden })}
+      />
 
-      <div className="grid min-h-0 flex-1" style={{ gridTemplateColumns: "232px minmax(0,1fr)" }}>
-        <Sidebar
+      <div
+        className="grid min-h-0 flex-1"
+        style={{
+          gridTemplateColumns: settings.sidebarHidden ? "minmax(0,1fr)" : "232px minmax(0,1fr)",
+          gridTemplateRows: "minmax(0,1fr)",
+        }}
+      >
+        {!settings.sidebarHidden && <Sidebar
           accounts={accounts}
           avatars={avatars}
           identifying={identifying}
@@ -724,7 +761,7 @@ export default function App() {
           onSelectGame={selectGame}
           onAddGame={addGame}
           onRemoveGame={(id) => setGames((g) => g.filter((x) => x.placeId !== id))}
-        />
+        />}
 
         <main className="flex min-h-0 min-w-0 flex-col">
           <TabStrip>
@@ -735,12 +772,17 @@ export default function App() {
               <MonitorIcon width={13} height={13} /> Clients
               <span className={clients.length ? "text-deal" : "text-faint"}>{clients.length}</span>
             </Tab>
+            {analyticsOpen && (
+              <Tab active={activeTab === ANALYTICS_TAB} onClick={() => setActiveTab(ANALYTICS_TAB)} onClose={() => closeTab(ANALYTICS_TAB)}>
+                <ChartIcon width={13} height={13} /> Analytics
+              </Tab>
+            )}
             {settingsOpen && (
               <Tab active={activeTab === SETTINGS_TAB} onClick={() => setActiveTab(SETTINGS_TAB)} onClose={() => closeTab(SETTINGS_TAB)}>
                 <GearIcon width={13} height={13} /> Settings
               </Tab>
             )}
-            {tabs.map((id) => {
+            {tabs.filter((id) => settings.showAccountTabs || id === activeTab || signIns.includes(id)).map((id) => {
               const a = byId.get(id);
               const pending = signIns.includes(id);
               return (
@@ -781,7 +823,12 @@ export default function App() {
                 bottomInset={panelOpen ? panelHeight : 0}
                 onAction={(pid, a) => void clientAction(pid, a)}
                 onArrange={(m) => void arrangeClients(m)}
+                gameNames={gameNames}
+                idleLimit={settings.idleEnd ? settings.idleMinutes + settings.idleBuffer : null}
               />
+            )}
+            {activeTab === ANALYTICS_TAB && (
+              <Analytics clients={clients} accounts={byId} gameNames={gameNames} bottomInset={panelOpen ? panelHeight : 0} />
             )}
             {activeTab === SETTINGS_TAB && (
               <SettingsPage
@@ -796,6 +843,7 @@ export default function App() {
                   log("Saved server lists cleared");
                 }}
                 onShowDisclaimer={() => setAgreed(false)}
+                onOpenAnalytics={openAnalytics}
               />
             )}
             <div className={activeTab === SERVERS_TAB ? "h-full" : "hidden"}>

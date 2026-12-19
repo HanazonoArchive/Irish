@@ -1,3 +1,6 @@
+// No console window behind the app in release builds (the installer).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Irish: one window. The app's own UI is the `main` webview; each Roblox
 //! account is a child webview (its own login folder) laid over the UI's
 //! content area and shown or hidden like a tab.
@@ -10,6 +13,7 @@
 mod accounts;
 mod launcher;
 mod memory;
+mod monitor;
 mod multi;
 mod taskbar;
 mod webjs;
@@ -48,6 +52,8 @@ struct AppState {
     thumbs: Mutex<HashMap<u32, isize>>,
     /// Clients moved off-screen, with where they were.
     parked: Mutex<HashMap<u32, clients::Rect>>,
+    /// Client watchdog, telemetry and the UI's preferences for both.
+    monitor: std::sync::Arc<Mutex<monitor::Monitor>>,
 }
 
 fn touch(app: &AppHandle, id: &str) {
@@ -58,15 +64,32 @@ fn touch(app: &AppHandle, id: &str) {
         .insert(id.to_string(), std::time::Instant::now());
 }
 
-/// Close hidden account pages that haven't been used for a while.
+/// How many account pages stay loaded: the setting, or what this PC's
+/// memory allows.
+fn page_limit(app: &AppHandle) -> u32 {
+    let m = app.state::<AppState>().monitor.clone();
+    let m = m.lock().unwrap();
+    if m.prefs.keep_loaded > 0 {
+        return m.prefs.keep_loaded.max(2);
+    }
+    m.system()
+        .map(|s| monitor::auto_page_limit(s.total_mem_mb, s.available_mem_mb))
+        .unwrap_or(3)
+}
+
+/// Keep the most recently used account pages loaded, so switching between
+/// them doesn't reload, and close the rest. Pages unused for 30 minutes
+/// close too. The page on screen and sign-ins in progress always stay.
 fn start_idle_closer(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            sleep_ms(30_000).await;
+            sleep_ms(15_000).await;
             let state = app.state::<AppState>();
             let store = app.state::<Store>();
             let visible = state.view.lock().unwrap().visible.clone();
+            let limit = page_limit(&app) as usize;
             let now = std::time::Instant::now();
+            let mut pages: Vec<(std::time::Instant, String, Webview)> = vec![];
             for (label, w) in app.webviews() {
                 let Some(id) = label.strip_prefix(ACCOUNT_PREFIX) else { continue };
                 if visible.as_deref() == Some(id) {
@@ -77,10 +100,16 @@ fn start_idle_closer(app: AppHandle) {
                 if store.get(id).is_none() {
                     continue;
                 }
-                let last = state.last_used.lock().unwrap().get(id).copied();
-                if last.map_or(true, |t| now.duration_since(t) > memory::IDLE_CLOSE) {
+                let last = state.last_used.lock().unwrap().get(id).copied().unwrap_or(now - memory::IDLE_CLOSE);
+                pages.push((last, id.to_string(), w));
+            }
+            // Newest first; the visible page takes one slot.
+            pages.sort_by(|a, b| b.0.cmp(&a.0));
+            let room = limit.saturating_sub(visible.is_some() as usize);
+            for (i, (last, id, w)) in pages.into_iter().enumerate() {
+                if i >= room || now.duration_since(last) > memory::IDLE_CLOSE {
                     let _ = w.close();
-                    state.last_used.lock().unwrap().remove(id);
+                    state.last_used.lock().unwrap().remove(&id);
                 }
             }
         }
@@ -113,6 +142,8 @@ struct ClientInfo {
     /// "open", "minimized" or "none" (no window yet)
     window: &'static str,
     parked: bool,
+    /// What its log and input clock say (see monitor.rs).
+    watch: Option<monitor::ClientStatus>,
 }
 
 #[derive(Default)]
@@ -237,6 +268,8 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
         .map_err(|e| e.to_string())?;
     w.hide().map_err(|e| e.to_string())?;
     memory::set_low_memory(&w, true);
+    let zoom = app.state::<AppState>().monitor.lock().unwrap().prefs.account_zoom;
+    let _ = w.set_zoom(zoom);
 
     // Roblox often launches from a frame, which shows WebView2's own
     // "open this app?" prompt instead of a navigation: answer it here.
@@ -586,6 +619,53 @@ async fn set_multi(
     };
     state.holder.set_order(order);
     state.holder.retry();
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Analytics {
+    samples: Vec<monitor::Sample>,
+    games: Vec<monitor::GameStat>,
+    system: Option<monitor::SystemInfo>,
+    pages_loaded: usize,
+    page_limit: u32,
+    auto_page_limit: u32,
+}
+
+/// Telemetry for the Analytics tab: samples newer than `since` (unix ms).
+#[tauri::command]
+async fn analytics(webview: Webview, app: AppHandle, state: State<'_, AppState>, since: u64) -> Result<Analytics, String> {
+    require_main(&webview)?;
+    let pages_loaded = app.webviews().keys().filter(|l| l.starts_with(ACCOUNT_PREFIX)).count();
+    let page_limit = page_limit(&app);
+    let m = state.monitor.lock().unwrap();
+    let auto_page_limit = m
+        .system()
+        .map(|s| monitor::auto_page_limit(s.total_mem_mb, s.available_mem_mb))
+        .unwrap_or(3);
+    Ok(Analytics {
+        samples: m.samples_since(since),
+        games: m.games(),
+        system: m.system(),
+        pages_loaded,
+        page_limit,
+        auto_page_limit,
+    })
+}
+
+/// Settings the Rust side needs: account page zoom, pages kept loaded, and
+/// what to do with idle, kicked or disconnected clients.
+#[tauri::command]
+async fn set_prefs(webview: Webview, app: AppHandle, state: State<'_, AppState>, prefs: monitor::Prefs) -> Result<(), String> {
+    require_main(&webview)?;
+    let zoom = prefs.account_zoom.clamp(0.25, 2.0);
+    state.monitor.lock().unwrap().prefs = monitor::Prefs { account_zoom: zoom, ..prefs };
+    for (label, w) in app.webviews() {
+        if label.starts_with(ACCOUNT_PREFIX) {
+            let _ = w.set_zoom(zoom);
+        }
+    }
     Ok(())
 }
 
@@ -976,6 +1056,7 @@ async fn list_clients(
                     clients::WindowState::None => "none",
                 },
                 parked: parked.contains_key(&p.pid),
+                watch: state.monitor.lock().unwrap().status(p.pid),
             }
         })
         .collect())
@@ -991,6 +1072,8 @@ async fn client_action(webview: Webview, state: State<'_, AppState>, pid: u32, a
     match action.as_str() {
         "focus" => {
             unpark(&state, pid);
+            // You're about to use it: don't end it for being idle.
+            state.monitor.lock().unwrap().cancel_end(pid);
             clients::focus(pid)
         }
         "minimize" => clients::minimize(pid),
@@ -1166,16 +1249,28 @@ fn main() {
             last_used: Mutex::new(HashMap::new()),
             thumbs: Mutex::new(HashMap::new()),
             parked: Mutex::new(HashMap::new()),
+            monitor: std::sync::Arc::new(Mutex::new(monitor::Monitor::default())),
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
             let root = app.path().app_local_data_dir()?;
             app.manage(Store::new(&root)?);
             start_idle_closer(app.handle().clone());
+            let handle = app.handle().clone();
+            monitor::start(
+                app.state::<AppState>().monitor.clone(),
+                move |e| {
+                    let owner = handle.state::<AppState>().clients.lock().unwrap().by_pid.get(&e.pid).cloned();
+                    let _ = handle.emit_to("main", "client-event", (owner, e));
+                },
+                clients::kill,
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            analytics,
+            set_prefs,
             multi_info,
             set_multi,
             list_accounts,

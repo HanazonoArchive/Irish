@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { accountName, type Account } from "../lib/api";
 import type { SavedGame } from "../lib/types";
 import { GamepadIcon, MonitorIcon, PlusIcon, Spinner, StarIcon, TabIcon, TrashIcon, UserIcon, XIcon } from "./icons";
@@ -35,11 +35,41 @@ export function Avatar({ account, url, size = 28 }: { account: Account; url?: st
   );
 }
 
+/** Small filter box shown over a list. */
+function Search({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <div className="relative px-2 pb-1.5">
+      <input
+        className="input w-full py-1 pl-2 pr-6 text-xs"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && onChange("")}
+      />
+      {value && (
+        <button className="icon-btn absolute right-3 top-1 size-5" title="Clear" onClick={() => onChange("")}>
+          <XIcon width={11} height={11} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+const matches = (q: string, ...fields: (string | number | null | undefined)[]) => {
+  const needle = q.trim().toLowerCase();
+  return !needle || fields.some((f) => f != null && String(f).toLowerCase().includes(needle));
+};
+
 export function Sidebar(p: Props) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const shown = useMemo(
+    () => p.accounts.filter((a) => matches(query, a.displayName, a.username, a.userId)),
+    [p.accounts, query],
+  );
 
   return (
-    <aside className="flex min-h-0 flex-col border-r border-line">
+    <aside className="flex min-h-0 flex-col overflow-hidden border-r border-line">
       {/* Accounts */}
       <div className="flex items-center justify-between px-3 pb-1 pt-3">
         <span className="label">Accounts</span>
@@ -47,8 +77,9 @@ export function Sidebar(p: Props) {
           {p.signingIn ? <Spinner width={14} height={14} /> : <PlusIcon width={15} height={15} />}
         </button>
       </div>
-      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
-        {p.accounts.map((a) => {
+      {p.accounts.length > 3 && <Search value={query} onChange={setQuery} placeholder="Search accounts" />}
+      <ul className="scroll-thin min-h-[96px] flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
+        {shown.map((a) => {
           const isPrimary = a.id === p.primary;
           if (confirming === a.id) {
             return (
@@ -150,6 +181,9 @@ export function Sidebar(p: Props) {
             No accounts yet. Press <PlusIcon className="inline" width={11} height={11} /> to sign in.
           </li>
         )}
+        {p.accounts.length > 0 && !shown.length && (
+          <li className="px-2 py-3 text-center text-xs text-faint">No account matches “{query}”.</li>
+        )}
       </ul>
 
       {/* Games */}
@@ -163,6 +197,8 @@ function GamesSection(p: Props) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const shown = p.games.filter((g) => matches(query, g.name, g.placeId));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -179,7 +215,7 @@ function GamesSection(p: Props) {
   }
 
   return (
-    <div className="flex max-h-[45%] min-h-0 flex-col border-t border-line">
+    <div className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-t border-line">
       <div className="flex items-center justify-between px-3 pb-1 pt-2.5">
         <span className="label">Games</span>
         <button
@@ -208,8 +244,9 @@ function GamesSection(p: Props) {
           {busy && <p className="mt-1 text-[11px] text-faint">Looking up the game…</p>}
         </form>
       )}
-      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
-        {p.games.map((g) => (
+      {p.games.length > 3 && !adding && <Search value={query} onChange={setQuery} placeholder="Search games" />}
+      <ul className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
+        {shown.map((g) => (
           <li key={g.placeId}>
             <div
               role="button"
@@ -242,6 +279,9 @@ function GamesSection(p: Props) {
         ))}
         {!p.games.length && !adding && (
           <li className="px-2 py-3 text-center text-xs text-faint">Save games here to switch fast.</li>
+        )}
+        {p.games.length > 0 && !shown.length && (
+          <li className="px-2 py-3 text-center text-xs text-faint">No game matches “{query}”.</li>
         )}
       </ul>
     </div>

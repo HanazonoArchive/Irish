@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { accountName, api, type Account, type ClientInfo } from "../lib/api";
+import { accountName, api, type Account, type ClientInfo, type ClientWatch } from "../lib/api";
 import { GridIcon, MonitorIcon, XIcon } from "./icons";
 import { Avatar } from "./Sidebar";
 
@@ -17,7 +17,55 @@ type Props = {
   bottomInset: number;
   onAction: (pid: number, action: Action) => void;
   onArrange: (mode: "tile" | "minimize" | "park" | "unpark") => void;
+  /** place id → game name, for games Irish knows */
+  gameNames: Map<number, string>;
+  /** The idle limit in minutes (limit + buffer) when idle ending is on. */
+  idleLimit: number | null;
 };
+
+const KIND_TEXT: Record<string, string> = {
+  idle: "Idle-kicked",
+  kicked: "Kicked",
+  lost: "Lost connection",
+  other: "Disconnected",
+  left: "Left",
+};
+
+function mins(secs: number) {
+  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m`;
+}
+
+/** One line under a client's name: where it is, how idle, and any trouble. */
+function WatchLine({ w, gameNames, idleLimit }: { w?: ClientWatch | null; gameNames: Map<number, string>; idleLimit: number | null }) {
+  if (!w) return <div className="h-7 border-t border-line" />;
+  const game = w.placeId ? (gameNames.get(w.placeId) ?? `place ${w.placeId}`) : null;
+  const idle = w.idleSecs ?? 0;
+  const near = idleLimit != null && idle >= (idleLimit - 2) * 60;
+  return (
+    // One fixed-height line, so every card is the same size; long messages
+    // are cut and shown in full on hover.
+    <div className="flex h-7 items-center gap-2 whitespace-nowrap border-t border-line px-3 text-[11px]">
+      {w.phase === "disconnected" ? (
+        <span className="min-w-0 flex-1 truncate font-medium text-bad" title={w.message ?? undefined}>
+          {KIND_TEXT[w.disconnect ?? "other"]}
+          {w.code ? ` (${w.code})` : ""}
+          {w.message ? `: ${w.message}` : ""}
+        </span>
+      ) : (
+        <span className={`min-w-0 flex-1 truncate ${w.phase === "in-game" ? "text-good" : "text-muted"}`}>
+          {w.phase === "in-game" ? "In game" : w.phase === "joining" ? "Joining" : w.phase === "menu" ? "In the Roblox menu" : "Starting"}
+          {game && w.phase !== "menu" ? ` · ${game}` : ""}
+        </span>
+      )}
+      <span className={`shrink-0 ${near ? "text-warn" : "text-faint"}`} title="Time since this window last got keyboard or mouse input">
+        idle {mins(idle)}
+        {idleLimit != null ? ` / ${idleLimit}m` : ""}
+      </span>
+      {w.endingIn != null && <span className="shrink-0 font-medium text-bad">ending in {w.endingIn}s</span>}
+      {!w.hasLog && <span className="shrink-0 text-faint" title="Irish couldn't find this client's log yet, so it can't see kicks or disconnects">no log</span>}
+    </div>
+  );
+}
 
 function uptime(startedAt: number) {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - startedAt));
@@ -119,12 +167,14 @@ export function ClientsPage(p: Props) {
                       <div className="truncate text-[13px] font-medium" style={{ color: a?.color }}>
                         {a ? accountName(a) : "Not started by Irish"}
                       </div>
-                      <div className="font-mono text-[10.5px] text-faint">
+                      <div className="truncate font-mono text-[10.5px] text-faint">
                         PID {c.pid} · {uptime(c.startedAt)} · {c.memoryMb} MB
+                        {c.watch ? ` · CPU ${c.watch.cpu.toFixed(0)}%` : ""}
                       </div>
                     </div>
                     <span className="srv-chip">{state}</span>
                   </div>
+                  <WatchLine w={c.watch} gameNames={p.gameNames} idleLimit={p.idleLimit} />
 
                   {/* Windows draws the live preview over this box. */}
                   <div
@@ -144,11 +194,11 @@ export function ClientsPage(p: Props) {
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 p-2">
-                    <button className="btn btn-primary py-1 text-xs" disabled={c.window === "none"} onClick={() => p.onAction(c.pid, "focus")}>
+                    <button className="btn btn-primary h-7 whitespace-nowrap py-0 text-xs" disabled={c.window === "none"} onClick={() => p.onAction(c.pid, "focus")}>
                       <MonitorIcon width={12} height={12} /> Focus
                     </button>
                     <button
-                      className="btn py-1 text-xs"
+                      className="btn h-7 whitespace-nowrap py-0 text-xs"
                       disabled={c.window === "none"}
                       onClick={() => p.onAction(c.pid, c.parked ? "unpark" : "park")}
                     >
@@ -156,7 +206,7 @@ export function ClientsPage(p: Props) {
                     </button>
                     {confirmKill === c.pid ? (
                       <button
-                        className="btn border-bad/60 bg-bad/10 py-1 text-xs text-bad"
+                        className="btn h-7 whitespace-nowrap border-bad/60 bg-bad/10 py-0 text-xs text-bad"
                         onClick={() => {
                           p.onAction(c.pid, "kill");
                           setConfirmKill(null);
@@ -166,7 +216,7 @@ export function ClientsPage(p: Props) {
                         End it?
                       </button>
                     ) : (
-                      <button className="btn py-1 text-xs hover:text-bad" onClick={() => setConfirmKill(c.pid)} title="End this Roblox process">
+                      <button className="btn h-7 whitespace-nowrap py-0 text-xs hover:text-bad" onClick={() => setConfirmKill(c.pid)} title="End this Roblox process">
                         <XIcon width={12} height={12} /> End process
                       </button>
                     )}

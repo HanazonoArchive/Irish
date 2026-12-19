@@ -138,6 +138,12 @@ export const CopyIcon = (p: P) => (
     <path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" />
   </svg>
 );
+export const ChartIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M4 4v16h16" />
+    <path d="m7 14 4-4 3 3 5-6" />
+  </svg>
+);
 export const GearIcon = (p: P) => (
   <svg {...base} {...p}>
     <circle cx="12" cy="12" r="3" />
