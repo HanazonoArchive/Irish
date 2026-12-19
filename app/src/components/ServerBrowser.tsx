@@ -24,6 +24,10 @@ type Props = {
   servers: Server[];
   hasMore: boolean;
   loading: boolean;
+  /** Seconds until Roblox allows server requests again (0 = now). */
+  cooldownLeft: number;
+  /** Account whose login the server list goes through, if any. */
+  viaName: string | null;
   onLoad: (reset: boolean) => Promise<void>;
   /** Changes whenever the list is replaced (new game, refresh, new sort). */
   listVersion: number;
@@ -156,7 +160,7 @@ export function ServerBrowser(p: Props) {
                 value={p.placeId}
                 onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
               />
-              <button type="submit" className="btn btn-primary py-1.5" disabled={!p.placeId || p.loading}>
+              <button type="submit" className="btn btn-primary py-1.5" disabled={!p.placeId || p.loading || p.cooldownLeft > 0}>
                 <RefreshIcon width={14} height={14} className={p.loading ? "animate-spin" : ""} />
                 {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh all" : "Load"}
               </button>
@@ -174,6 +178,11 @@ export function ServerBrowser(p: Props) {
             </form>
           </div>
           {jobError && <p className="mt-1 text-xs text-bad">{jobError}</p>}
+          {p.cooldownLeft > 0 && (
+            <p className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs text-warn">
+              Roblox asked Irish to slow down. Server lists can load again in {p.cooldownLeft} s. Joining still works.
+            </p>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
             <span className="label">Join with</span>
@@ -240,6 +249,7 @@ export function ServerBrowser(p: Props) {
             {p.servers.length > 0 && (
               <span className="text-[11px] text-faint">
                 {visible.length} match · {p.servers.length} loaded
+                {p.viaName ? ` · via ${p.viaName}` : ""}
               </span>
             )}
           </div>
@@ -405,7 +415,7 @@ export function ServerBrowser(p: Props) {
             Page {page + 1} of {pageCount}
             {p.hasMore ? "+" : ""}
           </span>
-          <button className="btn px-2.5 py-0.5 text-xs" disabled={!canNext || p.loading} onClick={() => void next()}>
+          <button className="btn px-2.5 py-0.5 text-xs" disabled={!canNext || p.loading || p.cooldownLeft > 0} onClick={() => void next()}>
             {p.loading ? <Spinner width={12} height={12} /> : null} Next
           </button>
         </div>
@@ -498,7 +508,7 @@ function StatusText({ status }: { status?: LiveStatus }) {
     );
   if (status.status === "gone") return <span className={`${cls} text-muted`}>Ended</span>;
   return (
-    <span className={`${cls} text-warn`} title="Not in the first 500 servers. It may still be running.">
+    <span className={`${cls} text-warn`} title="Not in the first 200 servers. It may still be running.">
       Not found yet
     </span>
   );

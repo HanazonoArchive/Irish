@@ -10,7 +10,7 @@ import { Avatar, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
-import { accountName, api, errorText, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
+import { accountName, api, errorText, rateLimitSeconds, type Account, type FriendInGame, type Server, type Status } from "./lib/api";
 import { applyTheme, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
 import {
@@ -61,6 +61,11 @@ export default function App() {
   const [currentGame, setCurrentGame] = useState<SavedGame | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [listVersion, setListVersion] = useState(0);
+  // Roblox's "slow down": no server requests until this time.
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const cooldownRef = useRef(0);
+  cooldownRef.current = cooldownUntil;
+  const [nowTick, setNowTick] = useState(Date.now());
   const [loading, setLoading] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, LiveStatus>>({});
   const [lastCheck, setLastCheck] = useState<string | null>(null);
@@ -97,6 +102,24 @@ export default function App() {
     }
     zoom.catch(() => {}).finally(() => void sendBoundsRef.current?.());
   }, [settings.scale]);
+
+  // ---- rate limit countdown ----
+  useEffect(() => {
+    api.serverCooldown().then((s) => s > 0 && setCooldownUntil(Date.now() + s * 1000)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) return;
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [cooldownUntil]);
+  const cooldownLeft = Math.max(0, Math.ceil((cooldownUntil - nowTick) / 1000));
+  const noteRateLimit = (e: unknown) => {
+    const secs = rateLimitSeconds(e);
+    if (secs == null) return false;
+    setCooldownUntil(Date.now() + secs * 1000);
+    setNowTick(Date.now());
+    return true;
+  };
 
   // ---- status ----
   useEffect(() => {
@@ -315,16 +338,17 @@ export default function App() {
   watchedRef.current = watched;
   const checking = useRef(false);
 
+  const viaRef = useRef<string | null>(null);
   const checkWatched = useCallback(async () => {
     const list = watchedRef.current;
-    if (!list.length || checking.current) return;
+    if (!list.length || checking.current || Date.now() < cooldownRef.current) return;
     checking.current = true;
     try {
       const byPlace = new Map<number, string[]>();
       for (const w of list) byPlace.set(w.placeId, [...(byPlace.get(w.placeId) ?? []), w.jobId]);
       for (const [place, ids] of byPlace) {
         for (let i = 0; i < ids.length; i += 50) {
-          const results = await api.checkServers(place, ids.slice(i, i + 50));
+          const results = await api.checkServers(place, ids.slice(i, i + 50), viaRef.current);
           setStatuses((s) => {
             const n = { ...s };
             for (const r of results) n[r.id] = r;
@@ -334,7 +358,8 @@ export default function App() {
       }
       setLastCheck(clock());
     } catch (e) {
-      log(`Server check: ${errorText(e)}`, "error");
+      // A "slow down" here just pauses checks; the countdown shows it.
+      if (!noteRateLimit(e)) log(`Server check: ${errorText(e)}`, "error");
     } finally {
       checking.current = false;
     }
@@ -342,20 +367,25 @@ export default function App() {
 
   const watchKey = watched.map((w) => w.jobId).sort().join(",");
   useEffect(() => {
-    void checkWatched();
-    if (!settings.checkEvery) return;
+    // Don't fire right at startup or on every change: give Load priority.
+    const first = setTimeout(() => void checkWatched(), 15_000);
+    if (!settings.checkEvery) return () => clearTimeout(first);
     const t = setInterval(checkWatched, settings.checkEvery * 1000);
-    return () => clearInterval(t);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
   }, [watchKey, checkWatched, settings.checkEvery]);
 
   const loadServers = async (reset: boolean, placeOverride?: number, sortOverride?: SortMode) => {
     const place = placeOverride ?? Number(placeId);
     if (!Number.isInteger(place) || place <= 0) return log("Place ID must be a number", "error");
     const ascending = (sortOverride ?? sortMode) === "fewest";
+    if (Date.now() < cooldownRef.current) return;
     setLoading(true);
     try {
       const fresh = reset || place !== loadedPlace;
-      const page = await api.listServers(place, fresh ? null : cursor, ascending);
+      const page = await api.listServers(place, fresh ? null : cursor, ascending, viaRef.current);
       if (fresh) {
         setServers(page.data);
         setListVersion((v) => v + 1);
@@ -373,11 +403,14 @@ export default function App() {
       markAlive(page.data);
       log(`Loaded ${page.data.length} servers for place ${place}`);
       if (reset) {
-        void checkWatched(); // a full refresh also re-checks saved/recent
+        // A full refresh also re-checks saved/recent, after a short pause.
+        setTimeout(() => void checkWatched(), 3000);
         if (friends) void fetchFriends();
       }
     } catch (e) {
-      log(`Servers: ${errorText(e)}`, "error");
+      const secs = rateLimitSeconds(e);
+      if (noteRateLimit(e)) log(`Roblox asked Irish to slow down. Loading again is possible in ${secs} s.`, "error");
+      else log(`Servers: ${errorText(e)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -403,6 +436,8 @@ export default function App() {
 
   // ---- friends (through the primary account) ----
   const primaryAccount = primary ? byId.get(primary) : undefined;
+  // Server lists go through the primary account's roblox.com page when signed in.
+  viaRef.current = primaryAccount?.userId ? primaryAccount.id : null;
   const fetchFriends = async () => {
     if (!primaryAccount?.userId) return log("Sign in a primary account to see friends", "error");
     setFriendsLoading(true);
@@ -559,6 +594,8 @@ export default function App() {
                 servers={servers}
                 hasMore={!!cursor}
                 loading={loading}
+                cooldownLeft={cooldownLeft}
+                viaName={primaryAccount?.userId ? accountName(primaryAccount) : null}
                 onLoad={(reset) => loadServers(reset)}
                 listVersion={listVersion}
                 sortMode={sortMode}

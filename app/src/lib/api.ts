@@ -62,10 +62,11 @@ export const api = {
   closeAccountView: (id: string) => invoke<void>("close_account_view", { id }),
   setViewBounds: (bounds: Bounds) => invoke<void>("set_view_bounds", { bounds }),
   join: (id: string, placeId: number, jobId: string) => invoke<void>("join", { id, placeId, jobId }),
-  listServers: (placeId: number, cursor: string | null, ascending: boolean) =>
-    invoke<ServerPage>("list_servers", { placeId, cursor, ascending }),
-  checkServers: (placeId: number, jobIds: string[]) =>
-    invoke<ServerCheck[]>("check_servers", { placeId, jobIds }),
+  listServers: (placeId: number, cursor: string | null, ascending: boolean, via: string | null) =>
+    invoke<ServerPage>("list_servers", { placeId, cursor, ascending, via }),
+  serverCooldown: () => invoke<number>("server_cooldown"),
+  checkServers: (placeId: number, jobIds: string[], via: string | null) =>
+    invoke<ServerCheck[]>("check_servers", { placeId, jobIds, via }),
   gameInfo: (placeId: number) => invoke<GameInfo | null>("game_info", { placeId }),
   avatars: (userIds: number[]) => invoke<Record<string, string>>("avatars", { userIds }),
   friendsInGame: (id: string) => invoke<FriendInGame[]>("friends_in_game", { id }),
@@ -77,6 +78,12 @@ export function accountName(a?: Account | null) {
 }
 
 export const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Seconds to wait if this error is Roblox's "slow down", else null. */
+export function rateLimitSeconds(e: unknown): number | null {
+  const m = /slow down.*in (\d+) s/i.exec(errorText(e));
+  return m ? Number(m[1]) : null;
+}
 
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);

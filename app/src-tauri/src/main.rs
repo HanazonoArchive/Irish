@@ -15,7 +15,7 @@ use accounts::{Account, Store};
 use rbx_core::games::{self, GameInfo};
 use rbx_core::instance::{running_clients, LockState, MultiInstanceGuard};
 use rbx_core::launch;
-use rbx_core::servers::{self, ServerCheck, ServerPage};
+use rbx_core::servers::{self, ServerCheck, ServerError, ServerPage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -156,6 +156,58 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
         let _ = emit_app.emit_to("main", "launched", (account.clone(), ok));
     });
     Ok((w, true))
+}
+
+/// The account's roblox.com page, loaded and ready for scripts. Created
+/// hidden if needed and kept open, so later requests are instant.
+async fn ready_view(app: &AppHandle, id: &str) -> Result<Webview, String> {
+    let (w, created) = ensure_view(app, id, HOME_URL)?;
+    if created {
+        for _ in 0..20 {
+            sleep_ms(700).await;
+            let ready = webjs::eval_promise(
+                &w,
+                "document.readyState === 'complete' && /(^|\\.)roblox\\.com$/.test(location.hostname)",
+                Duration::from_secs(3),
+            )
+            .await;
+            if matches!(ready, Ok(serde_json::Value::Bool(true))) {
+                return Ok(w);
+            }
+        }
+        return Err("roblox.com did not load in time".into());
+    }
+    Ok(w)
+}
+
+/// One server-list page. With `via`, the request is made by that account's
+/// roblox.com page (logged in, like the site's own Servers tab), which
+/// Roblox limits far less than anonymous requests. Without it, direct.
+async fn fetch_servers(app: &AppHandle, via: Option<&str>, url: &str) -> Result<ServerPage, ServerError> {
+    let Some(id) = via else {
+        return servers::fetch_page_direct(&app.state::<AppState>().http, url).await;
+    };
+    servers::before_request().await?;
+    let w = ready_view(app, id).await.map_err(ServerError::Other)?;
+    let js = format!(
+        "(async () => {{ const r = await fetch({}, {{ credentials: 'include' }}); \
+         return {{ status: r.status, retryAfter: r.headers.get('retry-after'), body: await r.text() }}; }})()",
+        serde_json::to_string(url).unwrap_or_default()
+    );
+    let v = webjs::eval_promise(&w, &js, Duration::from_secs(20))
+        .await
+        .map_err(ServerError::Other)?;
+    let status = v.get("status").and_then(|x| x.as_u64()).unwrap_or(0) as u16;
+    let retry = v.get("retryAfter").and_then(|x| x.as_str());
+    let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("");
+    servers::page_from_response(status, retry, body)
+}
+
+/// Accept `via` only for a saved, signed-in account.
+fn via_account(store: &Store, via: Option<String>) -> Option<String> {
+    let id = via?;
+    let acc = store.get(&id)?;
+    acc.user_id.map(|_| acc.id)
 }
 
 fn close_view(app: &AppHandle, state: &AppState, id: &str) {
@@ -404,30 +456,60 @@ async fn join(webview: Webview, app: AppHandle, id: String, place_id: u64, job_i
 #[tauri::command]
 async fn list_servers(
     webview: Webview,
-    state: State<'_, AppState>,
+    app: AppHandle,
+    store: State<'_, Store>,
     place_id: u64,
     cursor: Option<String>,
     ascending: Option<bool>,
+    via: Option<String>,
 ) -> Result<ServerPage, String> {
     require_main(&webview)?;
-    servers::public_servers_sorted(&state.http, place_id, cursor.as_deref(), ascending.unwrap_or(false))
-        .await
-        .map_err(|e| e.to_string())
+    let url = servers::servers_url_sorted(place_id, cursor.as_deref(), true, ascending.unwrap_or(false));
+    let via = via_account(&store, via);
+    match fetch_servers(&app, via.as_deref(), &url).await {
+        // The account page couldn't be used (not loaded, signed out): go direct.
+        Err(ServerError::Other(_)) if via.is_some() => fetch_servers(&app, None, &url).await,
+        r => r,
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Seconds left before Irish may ask Roblox for servers again (0 = now).
+#[tauri::command]
+async fn server_cooldown(webview: Webview) -> Result<u64, String> {
+    require_main(&webview)?;
+    Ok(servers::cooldown_left().unwrap_or(0))
 }
 
 /// Are these saved / recently joined servers still running?
 #[tauri::command]
 async fn check_servers(
     webview: Webview,
-    state: State<'_, AppState>,
+    app: AppHandle,
+    store: State<'_, Store>,
     place_id: u64,
     job_ids: Vec<String>,
+    via: Option<String>,
 ) -> Result<Vec<ServerCheck>, String> {
     require_main(&webview)?;
     if job_ids.len() > 50 {
         return Err("Too many servers to check at once".into());
     }
-    Ok(servers::check_servers(&state.http, place_id, &job_ids, 10).await)
+    // Background checks never queue behind a cooldown: skip until it's over.
+    if let Some(left) = servers::cooldown_left() {
+        return Err(ServerError::RateLimited(left).to_string());
+    }
+    let via = via_account(&store, via);
+    // At most 4 pages (200 servers) per check, full servers included.
+    Ok(servers::check_servers_with(&job_ids, 4, |cursor| {
+        let app = app.clone();
+        let via = via.clone();
+        async move {
+            let url = servers::servers_url(place_id, cursor.as_deref(), false);
+            fetch_servers(&app, via.as_deref(), &url).await
+        }
+    })
+    .await)
 }
 
 #[tauri::command]
@@ -450,29 +532,11 @@ async fn avatars(
 /// Friends of this account who are in a game right now (asked through the
 /// account's own roblox.com tab, so it uses that account's login).
 #[tauri::command]
-async fn friends_in_game(
-    webview: Webview,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Vec<FriendInGame>, String> {
+async fn friends_in_game(webview: Webview, app: AppHandle, id: String) -> Result<Vec<FriendInGame>, String> {
     require_main(&webview)?;
     check_id(&id)?;
-    let (w, created) = ensure_view(&app, &id, HOME_URL)?;
-    // A fresh view needs its page loaded before scripts can run there.
-    if created {
-        for _ in 0..12 {
-            if webjs::identity(&w).await.is_some() {
-                break;
-            }
-            sleep_ms(1000).await;
-        }
-    }
-    let res = webjs::eval_promise(&w, webjs::FRIENDS_JS, Duration::from_secs(30)).await;
-    if created {
-        close_view(&app, &state, &id);
-    }
-    let v = res?;
+    let w = ready_view(&app, &id).await?;
+    let v = webjs::eval_promise(&w, webjs::FRIENDS_JS, Duration::from_secs(30)).await?;
     serde_json::from_value(v).map_err(|e| format!("unexpected answer: {e}"))
 }
 
@@ -519,6 +583,7 @@ fn main() {
             set_view_bounds,
             join,
             list_servers,
+            server_cooldown,
             check_servers,
             game_info,
             avatars,

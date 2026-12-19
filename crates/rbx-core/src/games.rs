@@ -51,10 +51,11 @@ struct ThumbRow {
 }
 
 async fn get_json<T: for<'de> Deserialize<'de>>(client: &reqwest::Client, url: &str) -> Result<T, ServerError> {
-    crate::servers::pace().await;
+    // Names, icons and avatars are a different Roblox service with its own
+    // limit, so they don't share the server list's cooldown.
     let res = client.get(url).send().await?;
     if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(ServerError::RateLimited);
+        return Err(ServerError::Other("Roblox is busy, try again shortly".into()));
     }
     Ok(res.error_for_status()?.json().await?)
 }
