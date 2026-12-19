@@ -1,0 +1,16 @@
+[package]
+name = "accounts-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Spikes 2 and 3: one webview login per account, join an exact server"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rbx-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+open = "5"
