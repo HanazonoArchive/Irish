@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { api } from "../lib/api";
+import { Logo } from "./icons";
 import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type Settings, type ThemeId } from "../lib/settings";
 
 type Props = {
@@ -167,11 +169,85 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
           </Row>
         </Group>
 
-        <p className="text-xs text-faint">
-          Irish is unofficial and not affiliated with Roblox. Account logins stay on this PC, one folder per account.
-        </p>
+        <Group title="About">
+          <div className="flex items-center gap-3">
+            <Logo width={34} height={34} />
+            <div className="leading-tight">
+              <div className="text-base font-semibold">Irish</div>
+              <div className="text-xs text-faint">Roblox account and server hub · version 0.1.0</div>
+            </div>
+          </div>
+
+          <Credit label="Created by">
+            <b>HanazonoArchive</b> (Jay Mark Agsoy)
+          </Credit>
+          <Credit label="Repository">
+            <Link url="https://github.com/HanazonoArchive/Irish" />
+          </Credit>
+          <Credit label="Contribution">
+            <ul className="space-y-0.5">
+              <li>
+                <span className="text-ink">Idea, design direction and every feature decision:</span> HanazonoArchive
+              </li>
+              <li>
+                <span className="text-ink">Testing on real Windows and Roblox accounts, bug reports:</span> HanazonoArchive
+              </li>
+              <li>
+                <span className="text-ink">Code:</span> written with AI assistance, directed and reviewed by HanazonoArchive
+              </li>
+            </ul>
+          </Credit>
+          <Credit label="AI assisted">
+            Built with <b>Claude</b> by <Link url="https://www.anthropic.com/" text="Anthropic" />
+          </Credit>
+          <Credit label="Special credit">
+            <b>paraiso3d</b>, for <Link url="https://github.com/paraiso3d/roblox-accounts" text="roblox-accounts" />: the
+            original idea of running several Roblox accounts at once, with one login per account, that Irish grew from.
+          </Credit>
+          <Credit label="Code inspiration">
+            <ul className="space-y-0.5">
+              <li>
+                <Link url="https://github.com/paraiso3d/roblox-accounts" text="paraiso3d/roblox-accounts" />: multi-instance
+                lock and per-account logins
+              </li>
+              <li>
+                <Link url="https://github.com/HanazonoArchive/RBX-Server-Manager" text="HanazonoArchive/RBX-Server-Manager" />:
+                server explorer, tiles, server panel, themes and scoring
+              </li>
+              <li>
+                <Link url="https://github.com/HanazonoArchive/SwitchNext" text="HanazonoArchive/SwitchNext" />: dark workbench
+                look
+              </li>
+            </ul>
+          </Credit>
+          <Credit label="Built with">
+            <Link url="https://tauri.app/" text="Tauri" />, Rust, React, Tailwind CSS, Vite and the{" "}
+            <Link url="https://vercel.com/font" text="Geist" /> font.
+          </Credit>
+          <p className="border-t border-line pt-3 text-xs text-faint">
+            Irish is unofficial and not affiliated with Roblox Corporation. Account logins stay on this PC, one folder per
+            account. Use at your own risk.
+          </p>
+        </Group>
       </div>
     </div>
+  );
+}
+
+function Credit({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[140px_1fr] gap-3 text-[13px]">
+      <span className="font-mono text-[11px] uppercase tracking-wider text-faint">{label}</span>
+      <div className="text-muted">{children}</div>
+    </div>
+  );
+}
+
+function Link({ url, text }: { url: string; text?: string }) {
+  return (
+    <button className="text-iris underline-offset-2 hover:underline" title={url} onClick={() => void api.openLink(url)}>
+      {text ?? url.replace("https://", "")}
+    </button>
   );
 }
 

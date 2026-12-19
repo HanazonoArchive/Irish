@@ -49,3 +49,14 @@ tools/                  setup and environment scripts
 - Irish never reads cookies or passwords. To learn an account's Roblox name or friends, it asks roblox.com from inside that account's own tab and only reads the answer (user ID, names, which servers friends are in). Each account's login lives in its own WebView2 data folder under `%LOCALAPPDATA%\dev.hanazono.irish\profiles`. **Never share that folder.**
 - The `roblox-player:` launch link contains a short-lived login ticket. Irish passes it straight to Windows and never logs or stores it.
 - Account tabs load roblox.com and get **no** access to Irish's commands; only Irish's own UI does (`capabilities/main.json`), and every command checks that too.
+
+## Credits
+
+- **Created by** HanazonoArchive (Jay Mark Agsoy) — <https://github.com/HanazonoArchive/Irish>
+- **Contribution:** idea, design direction and every feature decision, plus testing on real Windows and Roblox accounts and the bug reports, by HanazonoArchive. Code written with AI assistance, directed and reviewed by HanazonoArchive.
+- **AI assisted:** built with Claude by Anthropic.
+- **Special credit:** [paraiso3d](https://github.com/paraiso3d) for [roblox-accounts](https://github.com/paraiso3d/roblox-accounts), the original idea of running several Roblox accounts at once with one login per account, which Irish grew from.
+- **Code inspiration:** [paraiso3d/roblox-accounts](https://github.com/paraiso3d/roblox-accounts) (multi-instance lock, per-account logins), [HanazonoArchive/RBX-Server-Manager](https://github.com/HanazonoArchive/RBX-Server-Manager) (server explorer, tiles, server panel, themes, scoring), [HanazonoArchive/SwitchNext](https://github.com/HanazonoArchive/SwitchNext) (dark workbench look).
+- **Built with** Tauri, Rust, React, Tailwind CSS, Vite and the Geist font.
+
+Irish is unofficial and not affiliated with Roblox Corporation.

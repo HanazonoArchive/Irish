@@ -957,6 +957,22 @@ async fn clients_arrange(
     }
 }
 
+/// Open a credits link in the default browser. Only known sites.
+#[tauri::command]
+async fn open_link(webview: Webview, url: String) -> Result<(), String> {
+    require_main(&webview)?;
+    const ALLOWED: [&str; 4] = [
+        "https://github.com/",
+        "https://www.anthropic.com/",
+        "https://tauri.app/",
+        "https://vercel.com/font",
+    ];
+    if !ALLOWED.iter().any(|p| url.starts_with(p)) || url.contains(char::is_whitespace) {
+        return Err("link not allowed".into());
+    }
+    open::that_detached(&url).map_err(|e| e.to_string())
+}
+
 fn main() {
     // Take the lock on the main thread, before anything else, and keep it.
     let before = running_clients();
@@ -1013,6 +1029,7 @@ fn main() {
             list_clients,
             client_action,
             set_thumbnails,
+            open_link,
             clients_arrange
         ])
         .run(tauri::generate_context!())

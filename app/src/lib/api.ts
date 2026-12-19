@@ -85,6 +85,7 @@ export const api = {
     invoke<void>("client_action", { pid, action }),
   arrangeClients: (pids: number[], mode: "tile" | "minimize" | "park" | "unpark") =>
     invoke<void>("clients_arrange", { pids, mode }),
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   setThumbnails: (slots: { pid: number; x: number; y: number; w: number; h: number }[]) =>
     invoke<void>("set_thumbnails", { slots }),
 };
