@@ -21,7 +21,10 @@ export function BottomPanel({
   const drag = useRef<{ y: number; h: number } | null>(null);
 
   return (
-    <section className="relative flex shrink-0 flex-col border-t border-line bg-bg" style={{ height }}>
+    <section
+      className="absolute inset-x-0 bottom-0 z-20 flex flex-col border-t border-line bg-bg/90 shadow-[0_-10px_30px_rgba(0,0,0,0.45)] backdrop-blur-md"
+      style={{ height }}
+    >
       {/* resize handle */}
       <div
         className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize hover:bg-iris/30"

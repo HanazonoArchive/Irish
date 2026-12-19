@@ -67,6 +67,9 @@ export default function App() {
   cooldownRef.current = cooldownUntil;
   const [nowTick, setNowTick] = useState(Date.now());
   const [loading, setLoading] = useState(false);
+  const [loadingAll, setLoadingAll] = useState(false);
+  // Bumped on every new list; a background loader stops when it changes.
+  const listGen = useRef(0);
   const [statuses, setStatuses] = useState<Record<string, LiveStatus>>({});
   const [lastCheck, setLastCheck] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
@@ -401,7 +404,11 @@ export default function App() {
       }
       setCursor(page.nextPageCursor ?? null);
       markAlive(page.data);
-      log(`Loaded ${page.data.length} servers for place ${place}`);
+      if (fresh) {
+        const gen = ++listGen.current;
+        if (page.nextPageCursor) void loadRest(gen, place, page.nextPageCursor, ascending, page.data.length);
+        else log(`Loaded ${page.data.length} servers for place ${place}`);
+      }
       if (reset) {
         // A full refresh also re-checks saved/recent, after a short pause.
         setTimeout(() => void checkWatched(), 3000);
@@ -413,6 +420,52 @@ export default function App() {
       else log(`Servers: ${errorText(e)}`, "error");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Fetch every remaining page, one request at a time (paced by Irish's
+  // Rust side). Waits out a "slow down" and continues. Stops if a new list
+  // is loaded, or after MAX_PAGES so huge games don't mean endless requests.
+  const MAX_PAGES = 40;
+  const loadRest = async (gen: number, place: number, start: string, ascending: boolean, firstCount: number) => {
+    let next: string | null = start;
+    let pages = 1;
+    let total = firstCount;
+    setLoadingAll(true);
+    try {
+      while (next && pages < MAX_PAGES && gen === listGen.current) {
+        try {
+          const page = await api.listServers(place, next, ascending, viaRef.current);
+          if (gen !== listGen.current) return;
+          pages++;
+          total += page.data.length;
+          setServers((s) => {
+            const have = new Set(s.map((x) => x.id));
+            return [...s, ...page.data.filter((d) => !have.has(d.id))];
+          });
+          markAlive(page.data);
+          next = page.nextPageCursor ?? null;
+          setCursor(next);
+        } catch (e) {
+          const secs = rateLimitSeconds(e);
+          if (secs == null) {
+            log(`Servers: ${errorText(e)}`, "error");
+            return;
+          }
+          noteRateLimit(e);
+          log(`Roblox asked Irish to slow down. Continuing in ${secs} s.`, "error");
+          await sleep(secs * 1000 + 500);
+        }
+      }
+      if (gen === listGen.current)
+        log(
+          next
+            ? `Loaded ${total} servers for place ${place} (stopped at ${MAX_PAGES} pages)`
+            : `Loaded all ${total} servers for place ${place}`,
+          "ok",
+        );
+    } finally {
+      if (gen === listGen.current) setLoadingAll(false);
     }
   };
 
@@ -592,9 +645,10 @@ export default function App() {
                 gameSaved={!!loadedPlace && games.some((g) => g.placeId === loadedPlace)}
                 onSaveGame={() => currentGame && setGames((g) => [...g, currentGame])}
                 servers={servers}
-                hasMore={!!cursor}
+                hasMore={!!cursor && !loadingAll}
                 loading={loading}
                 cooldownLeft={cooldownLeft}
+                bottomInset={panelOpen ? panelHeight : 0}
                 viaName={primaryAccount?.userId ? accountName(primaryAccount) : null}
                 onLoad={(reset) => loadServers(reset)}
                 listVersion={listVersion}
@@ -610,6 +664,8 @@ export default function App() {
                 saved={saved}
                 recent={recent}
                 lastCheck={lastCheck}
+                checkLabel={settings.checkEvery ? `checked every ${settings.checkEvery} s` : "checks off"}
+                loadingAll={loadingAll}
                 onToggleSave={toggleSave}
                 onForgetRecent={(id) => setRecent((r) => r.filter((x) => x.jobId !== id))}
                 joinMode={joinMode}
@@ -622,24 +678,28 @@ export default function App() {
               />
             </div>
             {/* The account's webview is placed exactly over this box. */}
+            {/* An account page is a separate native view that nothing can be
+                drawn over, so its box stops above the activity panel. */}
             <div
               ref={viewRef}
-              className={`absolute inset-0 flex items-center justify-center text-xs text-muted ${showingAccount ? "" : "invisible"}`}
+              style={{ bottom: panelOpen ? panelHeight : 0 }}
+              className={`absolute inset-x-0 top-0 flex items-center justify-center text-xs text-muted ${showingAccount ? "" : "invisible"}`}
             >
               Loading roblox.com…
             </div>
-          </div>
 
-          {panelOpen && (
-            <BottomPanel
-              logs={logs}
-              height={panelHeight}
-              setHeight={setPanelHeight}
-              onClose={() => setPanelOpen(false)}
-              onClear={() => setLogs([])}
-              nameOf={nameOf}
-            />
-          )}
+            {/* Activity floats over the bottom of the content. */}
+            {panelOpen && (
+              <BottomPanel
+                logs={logs}
+                height={panelHeight}
+                setHeight={setPanelHeight}
+                onClose={() => setPanelOpen(false)}
+                onClear={() => setLogs([])}
+                nameOf={nameOf}
+              />
+            )}
+          </div>
         </main>
       </div>
 

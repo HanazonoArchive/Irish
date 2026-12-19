@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
+import { usePersistent } from "../lib/storage";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
   BookmarkIcon,
+  ChevronIcon,
   GamepadIcon,
   PlayIcon,
   PlusIcon,
@@ -26,6 +28,8 @@ type Props = {
   loading: boolean;
   /** Seconds until Roblox allows server requests again (0 = now). */
   cooldownLeft: number;
+  /** Height of the activity panel floating over the bottom, if open. */
+  bottomInset: number;
   /** Account whose login the server list goes through, if any. */
   viaName: string | null;
   onLoad: (reset: boolean) => Promise<void>;
@@ -46,6 +50,10 @@ type Props = {
   saved: WatchEntry[];
   recent: WatchEntry[];
   lastCheck: string | null;
+  /** e.g. "checked every 30 s" */
+  checkLabel: string;
+  /** Still fetching the rest of the list in the background. */
+  loadingAll: boolean;
   onToggleSave: (placeId: number, jobId: string) => void;
   onForgetRecent: (jobId: string) => void;
 
@@ -69,6 +77,7 @@ export const PER_PAGE = 20;
 export function ServerBrowser(p: Props) {
   const [jobInput, setJobInput] = useState("");
   const [jobError, setJobError] = useState<string | null>(null);
+  const [showExtras, setShowExtras] = usePersistent("showExtras", false);
   const savedIds = new Set(p.saved.map((s) => s.jobId));
 
   // Friends who are in the game currently loaded.
@@ -131,136 +140,157 @@ export function ServerBrowser(p: Props) {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Fixed: game, search and filters */}
-      <div className="shrink-0 space-y-3 border-b border-line p-4 pb-3">
-        <section className="rounded-lg border border-line bg-surface p-3.5">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-muted">
-              {p.game?.iconUrl ? <img src={p.game.iconUrl} alt="" className="size-full" /> : <GamepadIcon />}
-            </span>
-            <div className="min-w-0 flex-1 leading-tight">
-              <div className="truncate text-[15px] font-semibold">{p.game?.name ?? "No game loaded"}</div>
-              <div className="font-mono text-[11px] text-faint">
-                {p.loadedPlace ? `place ${p.loadedPlace}` : "Pick a game on the left or enter a Place ID"}
-              </div>
+      {/* Fixed: game + search on one row, joining + filters on the next */}
+      <div className="shrink-0 space-y-2 border-b border-line px-4 py-3">
+        <div className="flex items-center gap-3">
+          <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-muted">
+            {p.game?.iconUrl ? <img src={p.game.iconUrl} alt="" className="size-full" /> : <GamepadIcon width={15} height={15} />}
+          </span>
+          <div className="w-52 min-w-0 shrink-0 leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-semibold">{p.game?.name ?? "No game loaded"}</span>
+              {p.game && !p.gameSaved && (
+                <button className="icon-btn size-5 shrink-0" title="Save game to the sidebar" onClick={p.onSaveGame}>
+                  <PlusIcon width={12} height={12} />
+                </button>
+              )}
             </div>
-            {p.game && !p.gameSaved && (
-              <button className="btn px-2.5 py-1 text-xs" onClick={p.onSaveGame}>
-                <PlusIcon width={13} height={13} /> Save game
-              </button>
-            )}
+            <div className="truncate font-mono text-[10.5px] text-faint">
+              {p.loadedPlace ? `place ${p.loadedPlace}` : "pick a game or enter a Place ID"}
+            </div>
           </div>
+          <form onSubmit={submitPlace} className="flex gap-2">
+            <input
+              className="input w-36 py-1"
+              placeholder="Place ID"
+              inputMode="numeric"
+              value={p.placeId}
+              onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
+            />
+            <button type="submit" className="btn btn-primary py-1" disabled={!p.placeId || p.loading || p.cooldownLeft > 0}>
+              <RefreshIcon width={13} height={13} className={p.loading || p.loadingAll ? "animate-spin" : ""} />
+              {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh" : "Load"}
+            </button>
+          </form>
+          <form onSubmit={submitJob} className="flex min-w-0 flex-1 gap-2">
+            <input
+              className="input min-w-0 flex-1 py-1 font-mono text-xs"
+              placeholder="or paste a full Job ID"
+              value={jobInput}
+              onChange={(e) => setJobInput(e.target.value)}
+            />
+            <button type="submit" className="btn py-1" disabled={!p.canJoin}>
+              <PlayIcon width={12} height={12} /> Join
+            </button>
+          </form>
+        </div>
+        {jobError && <p className="text-xs text-bad">{jobError}</p>}
+        {p.cooldownLeft > 0 && (
+          <p className="rounded-md border border-warn/40 bg-warn/10 px-2.5 py-1 text-xs text-warn">
+            Roblox asked Irish to slow down. Server lists can load again in {p.cooldownLeft} s. Joining still works.
+          </p>
+        )}
 
-          <div className="mt-3 flex flex-wrap gap-2">
-            <form onSubmit={submitPlace} className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <Segmented
+            value={p.joinMode}
+            onChange={p.setJoinMode}
+            options={[
+              ["primary", "Primary"],
+              ["all", "All accounts"],
+            ]}
+          />
+          <span className={`max-w-44 truncate ${p.canJoin ? "text-ink" : "text-bad"}`} title={p.joinLabel}>
+            {p.joinLabel}
+          </span>
+          {p.joinMode === "all" && (
+            <label className="flex items-center gap-1">
+              gap
               <input
-                className="input w-44 py-1.5"
-                placeholder="Place ID"
-                inputMode="numeric"
-                value={p.placeId}
-                onChange={(e) => p.setPlaceId(e.target.value.replace(/\D/g, ""))}
+                type="number"
+                min={0}
+                max={60}
+                value={p.gap}
+                onChange={(e) => p.setGap(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
+                className="input w-12 px-1.5 py-0"
               />
-              <button type="submit" className="btn btn-primary py-1.5" disabled={!p.placeId || p.loading || p.cooldownLeft > 0}>
-                <RefreshIcon width={14} height={14} className={p.loading ? "animate-spin" : ""} />
-                {p.loadedPlace && String(p.loadedPlace) === p.placeId ? "Refresh all" : "Load"}
-              </button>
-            </form>
-            <form onSubmit={submitJob} className="flex min-w-72 flex-1 gap-2">
-              <input
-                className="input flex-1 py-1.5 font-mono text-xs"
-                placeholder="or paste a full Job ID"
-                value={jobInput}
-                onChange={(e) => setJobInput(e.target.value)}
-              />
-              <button type="submit" className="btn py-1.5" disabled={!p.canJoin}>
-                <PlayIcon width={13} height={13} /> Join
-              </button>
-            </form>
-          </div>
-          {jobError && <p className="mt-1 text-xs text-bad">{jobError}</p>}
-          {p.cooldownLeft > 0 && (
-            <p className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs text-warn">
-              Roblox asked Irish to slow down. Server lists can load again in {p.cooldownLeft} s. Joining still works.
-            </p>
+              s
+            </label>
           )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
-            <span className="label">Join with</span>
-            <Segmented
-              value={p.joinMode}
-              onChange={p.setJoinMode}
-              options={[
-                ["primary", "Primary"],
-                ["all", "All accounts"],
-              ]}
-            />
-            <span className={p.canJoin ? "text-ink" : "text-bad"}>{p.joinLabel}</span>
-            {p.joinMode === "all" && (
-              <label className="flex items-center gap-1.5">
-                gap
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={p.gap}
-                  onChange={(e) => p.setGap(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
-                  className="input w-14 px-2 py-0.5"
-                />
-                s
-              </label>
-            )}
-          </div>
-        </section>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              value={p.sortMode}
-              onChange={p.setSortMode}
-              options={[
-                ["most", "Most players"],
-                ["fewest", "Fewest players"],
-                ["ping", "Lowest ping"],
-              ]}
-            />
-            <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
-              Ping &lt; 100
-            </Chip>
-            <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
-              2+ free slots
-            </Chip>
-            <Chip
-              on={p.filters.friendsOnly}
-              disabled={!p.canFetchFriends}
-              title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
-              onClick={() => {
-                if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
-                setFilter("friendsOnly");
-              }}
-            >
-              {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
-            </Chip>
-            {p.friends && (
-              <button className="text-[11px] text-muted hover:text-ink" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
-                refresh friends
-              </button>
-            )}
-            <span className="flex-1" />
-            {p.servers.length > 0 && (
-              <span className="text-[11px] text-faint">
-                {visible.length} match · {p.servers.length} loaded
-                {p.viaName ? ` · via ${p.viaName}` : ""}
-              </span>
-            )}
-          </div>
-
+          <span className="mx-1 h-4 w-px bg-line" />
+          <Segmented
+            value={p.sortMode}
+            onChange={p.setSortMode}
+            options={[
+              ["most", "Most players"],
+              ["fewest", "Fewest"],
+              ["ping", "Lowest ping"],
+            ]}
+          />
+          <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
+            Ping &lt; 100
+          </Chip>
+          <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
+            2+ free
+          </Chip>
+          <Chip
+            on={p.filters.friendsOnly}
+            disabled={!p.canFetchFriends}
+            title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
+            onClick={() => {
+              if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
+              setFilter("friendsOnly");
+            }}
+          >
+            {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
+          </Chip>
+          {p.friends && (
+            <button className="icon-btn size-5" title="Refresh friends" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
+              <RefreshIcon width={11} height={11} />
+            </button>
+          )}
+          <span className="flex-1" />
+          {p.servers.length > 0 && (
+            <span className="text-[11px] text-faint">
+              {p.loadingAll && <Spinner width={11} height={11} className="mr-1 inline" />}
+              {visible.length} match · {p.servers.length} {p.loadingAll ? "loading" : "loaded"}
+              {p.viaName ? ` · via ${p.viaName}` : ""}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Scrolls: friends, saved & recent, and the server list */}
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+      {/* Below the header: a capped strip for friends / saved & recent, and
+          a grid that always shows a whole page (4 x 5) without scrolling. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3 pt-3">
+        {(watched.length > 0 || (p.friends && p.loadedPlace)) && (
+          <div className="max-h-[38%] shrink-0 overflow-hidden rounded-lg border border-line">
+            <button
+              className="flex w-full items-center gap-2 bg-surface px-3 py-1.5 text-left text-xs text-muted hover:text-ink"
+              onClick={() => setShowExtras(!showExtras)}
+            >
+              <ChevronIcon width={12} height={12} className={`transition-transform ${showExtras ? "" : "-rotate-90"}`} />
+              <span className="text-ink">Saved & recent</span>
+              <span className="text-faint">{watched.length}</span>
+              {p.friends && p.loadedPlace && (
+                <>
+                  <span className="text-faint">·</span>
+                  <span className="text-ink">Friends here</span>
+                  <span className="text-faint">{friendsHere.length}</span>
+                </>
+              )}
+              <span className="flex-1" />
+              <span className="text-faint">
+                {p.checkLabel}
+                {p.lastCheck ? ` · ${p.lastCheck}` : ""}
+              </span>
+            </button>
+            {showExtras && (
+              <div className="max-h-44 space-y-3 overflow-y-auto border-t border-line p-2.5">
         {/* Friends in this game */}
         {p.friends && p.loadedPlace && (
           <section>
-            <SectionHead title="Friends in this game" note={`${friendsHere.length} playing`} />
+            <h3 className="label mb-1.5">Friends in this game</h3>
             {friendsHere.length === 0 ? (
               <p className="text-xs text-faint">None of your primary account's friends are in this game right now.</p>
             ) : (
@@ -288,7 +318,7 @@ export function ServerBrowser(p: Props) {
         {/* Saved & recent */}
         {watched.length > 0 && (
           <section>
-            <SectionHead title="Saved & recent" note={`checked every 30 s${p.lastCheck ? ` · ${p.lastCheck}` : ""}`} />
+            
             <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
               {watched.map((w) => {
                 const st = p.statuses[w.jobId];
@@ -333,21 +363,28 @@ export function ServerBrowser(p: Props) {
           </section>
         )}
 
-        {/* Server list */}
-        <section>
-          {visible.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line py-10 text-center text-xs text-muted">
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Server grid: one page, stretched to fit */}
+        <div className="relative min-h-0 flex-1">
+          {pageItems.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line text-center text-xs text-muted">
               <ServerIcon width={18} height={18} />
               <p>
                 {!p.loadedPlace
                   ? "Load a game to see its servers."
-                  : p.servers.length
-                    ? "No servers match these filters."
-                    : "No public servers with free slots right now."}
+                  : p.loading
+                    ? "Loading servers…"
+                    : p.servers.length
+                      ? "No servers match these filters."
+                      : "No public servers with free slots right now."}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid max-h-full grid-cols-4 auto-rows-[minmax(0,2.75rem)] content-start gap-2">
               {pageItems.map((s) => {
                 const st = p.statuses[s.id];
                 const gone = st?.status === "gone";
@@ -356,78 +393,75 @@ export function ServerBrowser(p: Props) {
                 return (
                   <div
                     key={s.id}
-                    className={`group flex flex-col gap-2 rounded-lg border bg-surface p-2.5 transition-colors hover:border-iris/40 ${
+                    className={`group flex min-h-0 flex-col justify-center overflow-hidden rounded-lg border bg-surface px-2 py-1 transition-colors hover:border-iris/40 ${
                       fr ? "border-iris/40" : "border-line"
                     } ${gone ? "opacity-45 grayscale" : ""}`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[10.5px] text-faint" title={s.id}>
-                        {s.id}
-                      </span>
-                      <button
-                        className={`icon-btn size-5 shrink-0 ${isSaved ? "text-gold" : ""}`}
-                        title={isSaved ? "Unsave" : "Save: keep checking this server"}
-                        onClick={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
-                      >
-                        <BookmarkIcon filled={isSaved} width={13} height={13} />
-                      </button>
-                    </div>
                     <div className="flex items-center gap-2 text-xs">
-                      <span className={`rounded px-1.5 py-px font-mono text-[11px] ${pingTone(s.ping)}`}>
+                      <span className={`w-12 shrink-0 rounded px-1 py-px text-center font-mono text-[11px] ${pingTone(s.ping)}`}>
                         {s.ping == null ? "–" : `${s.ping}ms`}
                       </span>
-                      <span className="font-mono">
+                      <span className="w-9 shrink-0 font-mono">
                         {s.playing}
                         <span className="text-faint">/{s.maxPlayers}</span>
                       </span>
-                      {gone && <span className="ml-auto text-[11px] text-muted">Ended</span>}
+                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-faint" title={s.id}>
+                        {fr ? (
+                          <span className="inline-flex items-center gap-1 text-iris" title={fr.map((f) => f.displayName || f.name).join(", ")}>
+                            <UsersIcon width={11} height={11} />
+                            {fr[0].displayName || fr[0].name}
+                            {fr.length > 1 ? ` +${fr.length - 1}` : ""}
+                          </span>
+                        ) : gone ? (
+                          <span className="text-muted">Ended</span>
+                        ) : (
+                          s.id
+                        )}
+                      </span>
+                      <button
+                        className={`icon-btn size-6 shrink-0 ${isSaved ? "text-gold" : ""}`}
+                        title={isSaved ? "Unsave" : "Save: keep checking this server"}
+                        onClick={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
+                      >
+                        <BookmarkIcon filled={isSaved} width={12} height={12} />
+                      </button>
+                      <button
+                        className="btn shrink-0 px-2 py-0.5 text-xs group-hover:border-iris group-hover:bg-iris-soft"
+                        disabled={gone || !p.canJoin}
+                        onClick={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
+                      >
+                        <PlayIcon width={11} height={11} /> Join
+                      </button>
                     </div>
-                    {fr && (
-                      <div className="flex items-center gap-1 truncate text-[11px] text-iris">
-                        <UsersIcon width={12} height={12} className="shrink-0" />
-                        <span className="truncate">{fr.map((f) => f.displayName || f.name).join(", ")}</span>
-                      </div>
-                    )}
-                    <button
-                      className="btn py-1 text-xs group-hover:border-iris group-hover:bg-iris-soft"
-                      disabled={gone || !p.canJoin}
-                      onClick={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
-                    >
-                      <PlayIcon width={12} height={12} /> Join
-                    </button>
                   </div>
                 );
               })}
             </div>
           )}
 
-        </section>
-      </div>
-
-      {/* Fixed: pages */}
-      {p.servers.length > 0 && (
-        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-line px-4 py-1.5 text-xs">
-          <button className="btn px-2.5 py-0.5 text-xs" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
-            Previous
-          </button>
-          <span className="min-w-28 text-center text-muted">
-            Page {page + 1} of {pageCount}
-            {p.hasMore ? "+" : ""}
-          </span>
-          <button className="btn px-2.5 py-0.5 text-xs" disabled={!canNext || p.loading || p.cooldownLeft > 0} onClick={() => void next()}>
-            {p.loading ? <Spinner width={12} height={12} /> : null} Next
-          </button>
+          {/* Pages: a small pill over the grid */}
+          {p.servers.length > 0 && (
+            <div
+              style={{ bottom: Math.max(6, p.bottomInset - 12 + 8) }}
+              className="absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-bg/85 px-1 py-0.5 text-[11px] text-muted opacity-80 shadow-lg backdrop-blur transition-opacity hover:opacity-100">
+              <button className="icon-btn size-6 rounded-full" title="Previous page" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
+                <ChevronIcon width={13} height={13} className="rotate-90" />
+              </button>
+              <span className="min-w-14 text-center">
+                {page + 1} / {pageCount}
+              </span>
+              <button
+                className="icon-btn size-6 rounded-full"
+                title="Next page"
+                disabled={!canNext || p.cooldownLeft > 0}
+                onClick={() => void next()}
+              >
+                <ChevronIcon width={13} height={13} className="-rotate-90" />
+              </button>
+            </div>
+          )}
         </div>
-      )}
-    </div>
-  );
-}
-
-function SectionHead({ title, note }: { title: string; note?: string }) {
-  return (
-    <div className="mb-2 flex items-baseline justify-between">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      {note && <span className="text-[11px] text-faint">{note}</span>}
+      </div>
     </div>
   );
 }
