@@ -33,9 +33,10 @@ pub const TICKET_JS: &str = r#"(async () => {
   const url = same ? "/v1/authentication-ticket" : "https://auth.roblox.com/v1/authentication-ticket";
   let token = "";
   for (let i = 0; i < 2; i++) {
-    const headers = { "x-csrf-token": token };
+    // Roblox answers 415 without a JSON body.
+    const headers = { "content-type": "application/json", "x-csrf-token": token };
     if (same) headers["RBXAuthenticationNegotiation"] = "1";
-    const r = await fetch(url, { method: "POST", credentials: "include", headers });
+    const r = await fetch(url, { method: "POST", credentials: "include", headers, body: "{}" });
     if (r.status === 403 && r.headers.get("x-csrf-token")) { token = r.headers.get("x-csrf-token"); continue; }
     if (r.status === 401) throw new Error("not signed in");
     const t = r.headers.get("rbx-authentication-ticket");
