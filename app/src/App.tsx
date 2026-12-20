@@ -704,7 +704,11 @@ export default function App() {
   const joinTargets = useMemo(() => {
     const signed = accounts.filter((a) => a.userId);
     // "primary" is the Selected mode: the selected accounts, in pick order.
-    if (joinMode === "primary") return selection.filter((id) => byId.get(id)?.userId);
+    if (joinMode === "primary") {
+      // Nothing selected: the last picked account (still the primary) joins.
+      const ids = selection.length ? selection : primary ? [primary] : [];
+      return ids.filter((id) => byId.get(id)?.userId);
+    }
     const pool = joinMode.startsWith("tag:")
       ? signed.filter((a) => accountMeta[a.id]?.tags.includes(joinMode.slice(4)))
       : signed;
@@ -721,7 +725,7 @@ export default function App() {
           ? "Selected accounts aren't signed in"
           : "Select accounts in the sidebar"
         : joinTargets.length === 1
-          ? `as ${accountName(byId.get(joinTargets[0]))}`
+          ? `as ${accountName(byId.get(joinTargets[0]))}${selection.length ? "" : " (last picked)"}`
           : `${joinTargets.length} selected, ${accountName(byId.get(joinTargets[0]))} first`
       : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}${
           joinMode.startsWith("tag:") ? ` tagged ${joinMode.slice(4)}` : ", primary first"
@@ -948,6 +952,7 @@ export default function App() {
           avatars={avatars}
           identifying={identifying}
           selected={selection}
+          primary={primary}
           onSelect={setSelection}
           onOpen={openTab}
           onSignIn={startSignIn}

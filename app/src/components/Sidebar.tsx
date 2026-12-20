@@ -15,6 +15,8 @@ type Props = {
    *  primary (server lists, friends, hotkey); all of them join when the join
    *  bar is on "Selected". */
   selected: string[];
+  /** The last account picked; still the primary while nothing is selected. */
+  primary: string | null;
   onSelect: (ids: string[]) => void;
   onOpen: (id: string) => void;
   onSignIn: () => void;
@@ -422,7 +424,9 @@ export function Sidebar(p: Props) {
       >
         {shown.map((a) => {
           const rank = p.selected.indexOf(a.id);
+          // With nothing selected, the last picked account stays primary (faded star).
           const isPrimary = rank === 0;
+          const isFallback = !p.selected.length && a.id === p.primary;
           const isSelected = rank >= 0;
           const meta = p.meta[a.id];
           const known = !!a.userId;
@@ -459,6 +463,11 @@ export function Sidebar(p: Props) {
                     {isPrimary && (
                       <span title="Primary: picked first, joins first, used for server lists and friends">
                         <StarIcon filled width={11} height={11} className="shrink-0 text-gold" />
+                      </span>
+                    )}
+                    {isFallback && (
+                      <span title="Nothing selected: the last picked account is still used for server lists, friends and joining">
+                        <StarIcon width={11} height={11} className="shrink-0 text-gold/60" />
                       </span>
                     )}
                     {isSelected && p.selected.length > 1 && (
