@@ -11,8 +11,11 @@ type Props = {
   accounts: Account[];
   avatars: Record<string, string>;
   identifying: Set<string>;
-  primary: string | null;
-  onPrimary: (id: string) => void;
+  /** Selected accounts in the order they were picked. The first one is the
+   *  primary (server lists, friends, hotkey); all of them join when the join
+   *  bar is on "Selected". */
+  selected: string[];
+  onSelect: (ids: string[]) => void;
   onOpen: (id: string) => void;
   onSignIn: () => void;
   signingIn: boolean;
@@ -246,8 +249,9 @@ function PresetPanel({
 
 export function Sidebar(p: Props) {
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const anchor = useRef<string | null>(null);
+  const selected = useMemo(() => new Set(p.selected), [p.selected]);
+  const setSelected = (ids: string[]) => p.onSelect(ids);
+  const anchor = useRef<string | null>(p.selected[0] ?? null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [panel, setPanel] = useState<
     { kind: "meta"; id: string } | { kind: "tag"; ids: string[] } | { kind: "preset"; ids: string[] } | null
@@ -261,33 +265,25 @@ export function Sidebar(p: Props) {
     [p.accounts, query, p.meta],
   );
 
-  // Forget selections of accounts that were removed.
-  useEffect(() => {
-    setSelected((s) => {
-      const ids = new Set(p.accounts.map((a) => a.id));
-      const next = new Set([...s].filter((id) => ids.has(id)));
-      return next.size === s.size ? s : next;
-    });
-  }, [p.accounts]);
 
-  /** Click: select one. Ctrl: add or remove one. Shift: a range from the last click. */
+  /**
+   * Click: select one. Ctrl: add or remove one. Shift: a range from the last
+   * click. The order things are picked in is kept: the first is the primary.
+   */
   const pick = (id: string, e: MouseEvent) => {
     const order = shown.map((a) => a.id);
+    const cur = p.selected;
     if (e.shiftKey && anchor.current && order.includes(anchor.current)) {
-      const [i, j] = [order.indexOf(anchor.current), order.indexOf(id)].sort((x, y) => x - y);
-      const range = order.slice(i, j + 1);
-      setSelected((s) => new Set(e.ctrlKey || e.metaKey ? [...s, ...range] : range));
+      const [i, j] = [order.indexOf(anchor.current), order.indexOf(id)];
+      const range = i <= j ? order.slice(i, j + 1) : order.slice(j, i + 1).reverse();
+      const base = e.ctrlKey || e.metaKey ? cur : cur.includes(anchor.current) ? [anchor.current] : [];
+      setSelected([...new Set([...base, ...range])]);
       return;
     }
     if (e.ctrlKey || e.metaKey) {
-      setSelected((s) => {
-        const n = new Set(s);
-        if (n.has(id)) n.delete(id);
-        else n.add(id);
-        return n;
-      });
+      setSelected(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
     } else {
-      setSelected(new Set([id]));
+      setSelected([id]);
     }
     anchor.current = id;
   };
@@ -301,9 +297,9 @@ export function Sidebar(p: Props) {
   const accountMenu = (e: MouseEvent, id: string) => {
     e.preventDefault();
     // Right-clicking outside the selection acts on that one account.
-    const ids = selected.has(id) ? shown.filter((a) => selected.has(a.id)).map((a) => a.id) : [id];
+    const ids = selected.has(id) ? p.selected.filter((x) => p.accounts.some((a) => a.id === x)) : [id];
     if (!selected.has(id)) {
-      setSelected(new Set([id]));
+      setSelected([id]);
       anchor.current = id;
     }
     const accs = ids.map((x) => p.accounts.find((a) => a.id === x)!).filter(Boolean);
@@ -339,7 +335,6 @@ export function Sidebar(p: Props) {
     if (one) {
       items.push({ label: "Open roblox.com tab", onClick: () => p.onOpen(one.id) });
       if (pid != null) items.push({ label: "Show Roblox window", onClick: () => p.onFocusClient(pid) });
-      if (one.id !== p.primary && one.userId) items.push({ label: "Make primary", onClick: () => p.onPrimary(one.id) });
       items.push({ label: "Tags & note…", onClick: () => setPanel({ kind: "meta", id: one.id }) });
     } else {
       items.push({ label: "Add a tag…", onClick: () => setPanel({ kind: "tag", ids }) });
@@ -362,7 +357,7 @@ export function Sidebar(p: Props) {
       danger: true,
       onClick: async () => {
         for (const a of accs) await p.onRemove(a.id);
-        setSelected(new Set());
+        setSelected(p.selected.filter((x) => !ids.includes(x)));
       },
     });
     setMenu({ x: e.clientX, y: e.clientY, items });
@@ -417,17 +412,18 @@ export function Sidebar(p: Props) {
         className="scroll-thin min-h-[96px] flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2 outline-none"
         tabIndex={-1}
         onKeyDown={(e) => {
-          if (e.key === "Escape") setSelected(new Set());
+          if (e.key === "Escape") setSelected([]);
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
             e.preventDefault();
-            setSelected(new Set(shown.map((a) => a.id)));
+            setSelected([...p.selected, ...shown.map((a) => a.id).filter((x) => !selected.has(x))]);
           }
         }}
-        onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}
+        onClick={(e) => e.target === e.currentTarget && setSelected([])}
       >
         {shown.map((a) => {
-          const isPrimary = a.id === p.primary;
-          const isSelected = selected.has(a.id);
+          const rank = p.selected.indexOf(a.id);
+          const isPrimary = rank === 0;
+          const isSelected = rank >= 0;
           const meta = p.meta[a.id];
           const known = !!a.userId;
           const pid = p.clientByAccount[a.id];
@@ -461,8 +457,13 @@ export function Sidebar(p: Props) {
                       {known ? accountName(a) : p.identifying.has(a.id) ? "Checking…" : "Not signed in"}
                     </span>
                     {isPrimary && (
-                      <span title="Primary account">
+                      <span title="Primary: picked first, joins first, used for server lists and friends">
                         <StarIcon filled width={11} height={11} className="shrink-0 text-gold" />
+                      </span>
+                    )}
+                    {isSelected && p.selected.length > 1 && (
+                      <span className="ml-auto shrink-0 rounded bg-iris/20 px-1 font-mono text-[10px] text-iris" title="Join order">
+                        {rank + 1}
                       </span>
                     )}
                   </span>
@@ -486,7 +487,7 @@ export function Sidebar(p: Props) {
       </ul>
       {p.accounts.length > 0 && (
         <p className="px-3 pb-1.5 text-[10.5px] leading-snug text-faint">
-          Right-click for options. Ctrl or Shift + click to select several.
+          Selected accounts join, the first one (★) first. Ctrl or Shift + click to pick several; right-click for options.
         </p>
       )}
 

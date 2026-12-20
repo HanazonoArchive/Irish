@@ -270,7 +270,7 @@ export function ServerBrowser(p: Props) {
             value={p.joinMode.startsWith("tag:") ? "group" : p.joinMode}
             onChange={(v) => p.setJoinMode(v === "group" ? (`tag:${p.tags[0] ?? ""}` as JoinMode) : (v as JoinMode))}
             options={[
-              ["primary", "Primary"],
+              ["primary", "Selected"],
               ["all", "All accounts"],
               ...(p.tags.length ? [["group", "Group"] as [string, string]] : []),
             ]}

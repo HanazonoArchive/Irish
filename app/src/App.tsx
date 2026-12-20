@@ -44,6 +44,9 @@ export default function App() {
   // ---- persisted settings ----
   const [agreed, setAgreed] = usePersistent("agreed", false);
   const [primary, setPrimary] = usePersistent<string | null>("primary", null);
+  // Accounts selected in the sidebar, in the order they were picked. The
+  // first one is the primary.
+  const [selection, setSelection] = usePersistent<string[]>("selection", []);
   const [joinMode, setJoinMode] = usePersistent<JoinMode>("joinMode", "primary");
   const [gap, setGap] = usePersistent("gap", 10);
   const [placeId, setPlaceId] = usePersistent("placeId", "");
@@ -257,11 +260,22 @@ export default function App() {
       .catch(() => {});
   }, [accounts]);
 
-  // Keep the primary valid.
+  // Keep the selection to accounts that exist; start with the old primary
+  // (or the first account) selected. The primary follows the selection.
+  const selectionStarted = useRef(false);
   useEffect(() => {
-    if (!accounts.length) return void (primary && setPrimary(null));
-    if (!primary || !byId.has(primary)) setPrimary(accounts[0].id);
-  }, [accounts, byId, primary, setPrimary]);
+    if (!accounts.length) return;
+    const valid = selection.filter((id) => byId.has(id));
+    if (!selectionStarted.current) {
+      selectionStarted.current = true;
+      if (!valid.length) return setSelection([primary && byId.has(primary) ? primary : accounts[0].id]);
+    }
+    if (valid.length !== selection.length) setSelection(valid);
+  }, [accounts, byId, selection, setSelection, primary]);
+  useEffect(() => {
+    if (selection[0] && selection[0] !== primary) setPrimary(selection[0]);
+    if (primary && !byId.has(primary) && accounts.length) setPrimary(selection[0] ?? accounts[0].id);
+  }, [selection, primary, setPrimary, byId, accounts]);
 
   // ---- tabs: account webviews drawn over the content area ----
   const viewRef = useRef<HTMLDivElement>(null);
@@ -689,21 +703,26 @@ export default function App() {
   );
   const joinTargets = useMemo(() => {
     const signed = accounts.filter((a) => a.userId);
-    if (joinMode === "primary") return primaryAccount?.userId ? [primaryAccount.id] : [];
+    // "primary" is the Selected mode: the selected accounts, in pick order.
+    if (joinMode === "primary") return selection.filter((id) => byId.get(id)?.userId);
     const pool = joinMode.startsWith("tag:")
       ? signed.filter((a) => accountMeta[a.id]?.tags.includes(joinMode.slice(4)))
       : signed;
     // Primary first when it's part of the group.
     const ids = pool.map((a) => a.id);
     return ids.includes(primary ?? "") ? [primary!, ...ids.filter((id) => id !== primary)] : ids;
-  }, [joinMode, primary, primaryAccount, accounts, accountMeta]);
+  }, [joinMode, primary, accounts, accountMeta, selection, byId]);
 
   const joinLabel = !accounts.length
     ? "Add an account first"
     : joinMode === "primary"
-      ? primaryAccount?.userId
-        ? `as ${accountName(primaryAccount)}`
-        : "Primary account is not signed in"
+      ? !joinTargets.length
+        ? selection.length
+          ? "Selected accounts aren't signed in"
+          : "Select accounts in the sidebar"
+        : joinTargets.length === 1
+          ? `as ${accountName(byId.get(joinTargets[0]))}`
+          : `${joinTargets.length} selected, ${accountName(byId.get(joinTargets[0]))} first`
       : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}${
           joinMode.startsWith("tag:") ? ` tagged ${joinMode.slice(4)}` : ", primary first"
         }`;
@@ -928,8 +947,8 @@ export default function App() {
           accounts={accounts}
           avatars={avatars}
           identifying={identifying}
-          primary={primary}
-          onPrimary={setPrimary}
+          selected={selection}
+          onSelect={setSelection}
           onOpen={openTab}
           onSignIn={startSignIn}
           signingIn={false}
