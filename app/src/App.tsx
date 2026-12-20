@@ -15,7 +15,7 @@ import { Tab, TabStrip } from "./components/TabStrip";
 import { TitleBar } from "./components/TitleBar";
 import { accountName, api, errorText, rateLimitSeconds, type Account, type ClientEvent, type ClientInfo, type FriendInGame, type Server, type Status } from "./lib/api";
 import { ageText, clearCache, readCache, writeCache, type CacheEntry } from "./lib/serverCache";
-import { applyTheme, backendPrefs, DEFAULT_SETTINGS, type Settings } from "./lib/settings";
+import { applyTheme, backendPrefs, DEFAULT_SETTINGS, themeAccent, type Settings } from "./lib/settings";
 import { usePersistent } from "./lib/storage";
 import {
   RECENT_LIMIT,
@@ -411,6 +411,31 @@ export default function App() {
       return errorText(e);
     }
   };
+
+  // The game pull tab on account pages (overlay.js): keep its "Saved" state
+  // and colour in step, and act on its buttons.
+  const savedIds = games.map((g) => g.placeId).join(",");
+  useEffect(() => {
+    api.syncOverlay(savedIds ? savedIds.split(",").map(Number) : [], themeAccent(settings)).catch(() => {});
+  }, [savedIds, settings]);
+  const gamesRef = useRef(games);
+  gamesRef.current = games;
+  const pullTabRef = useRef<(id: string, action: string, place: number, name: string) => void>(() => {});
+  pullTabRef.current = (id, action, place, name) => {
+    if (action === "servers") {
+      log(`Opening servers for ${name || place}`, "info", id);
+      selectGame({ placeId: place, name: name || String(place) });
+    } else if (action === "save") {
+      if (gamesRef.current.some((g) => g.placeId === place)) return;
+      void addGame(place).then((err) => log(err ? `Save game: ${err}` : `Saved ${name || place} to Games`, err ? "error" : "ok", id));
+    }
+  };
+  useEffect(() => {
+    const un = listen<[string, string, number, string]>("account-action", ({ payload: [id, action, place, name] }) =>
+      pullTabRef.current(id, action, place, name),
+    );
+    return () => void un.then((f) => f());
+  }, []);
 
   // ---- servers ----
   const markAlive = (list: Server[]) =>
@@ -903,10 +928,6 @@ export default function App() {
             {showingAccount && (
               <AccountBar
                 accountId={activeTab}
-                gameNames={gameNames}
-                isSaved={(place) => games.some((g) => g.placeId === place)}
-                onOpenServers={(place, name) => selectGame({ placeId: place, name: name ?? String(place) })}
-                onSaveGame={(place) => (games.some((g) => g.placeId === place) ? Promise.resolve(null) : addGame(place))}
                 log={(text, level) => log(text, level ?? "info", activeTab)}
               />
             )}

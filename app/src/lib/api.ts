@@ -138,6 +138,7 @@ export const api = {
   peekAccountsFile: (content: string) => invoke<number>("peek_accounts_file", { content }),
   importAccounts: (content: string, password: string) =>
     invoke<{ added: Account[]; skipped: [string, string][] }>("import_accounts", { content, password }),
+  syncOverlay: (saved: number[], accent: string) => invoke<void>("sync_overlay", { saved, accent }),
   accountUrl: (id: string) => invoke<string | null>("account_url", { id }),
   accountNav: (id: string, action: "back" | "forward" | "reload" | "home") => invoke<void>("account_nav", { id, action }),
   analytics: (since: number) => invoke<Analytics>("analytics", { since }),

@@ -53,6 +53,8 @@ struct AppState {
     parked: Mutex<HashMap<u32, clients::Rect>>,
     /// Client watchdog, telemetry and the UI's preferences for both.
     monitor: std::sync::Arc<Mutex<monitor::Monitor>>,
+    /// For the game pull tab on account pages: saved place ids, accent colour.
+    overlay: Mutex<(Vec<u64>, String)>,
 }
 
 fn touch(app: &AppHandle, id: &str) {
@@ -234,6 +236,37 @@ fn apply_bounds(w: &Webview, b: Bounds) -> tauri::Result<()> {
     w.set_size(LogicalSize::new(b.width.max(1.0), b.height.max(1.0)))
 }
 
+const OVERLAY_JS: &str = include_str!("overlay.js");
+
+/// The pull tab script with the saved games and accent colour filled in.
+fn overlay_script(saved: &[u64], accent: &str) -> String {
+    let ok = accent.len() == 7 && accent.starts_with('#') && accent[1..].chars().all(|c| c.is_ascii_hexdigit());
+    let accent = if ok { accent } else { "#e5484d" };
+    let saved = serde_json::to_string(saved).unwrap_or_else(|_| "[]".into());
+    OVERLAY_JS.replace("\"__ACCENT__\"", &format!("\"{accent}\"")).replace("__SAVED__", &saved)
+}
+
+/// A pull tab button press: `https://www.roblox.com/__irish/<action>?place=…&name=…`.
+fn overlay_action(url: &tauri::Url) -> Option<(String, u64, String)> {
+    if url.scheme() != "https" || url.host_str() != Some("www.roblox.com") {
+        return None;
+    }
+    let action = url.path().strip_prefix("/__irish/")?;
+    if action != "servers" && action != "save" {
+        return None;
+    }
+    let mut place = None;
+    let mut name = String::new();
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "place" => place = v.parse::<u64>().ok().filter(|p| *p > 0),
+            "name" => name = v.chars().take(120).collect(),
+            _ => {}
+        }
+    }
+    Some((action.to_string(), place?, name))
+}
+
 /// Return the account's webview, creating it (hidden) if needed.
 /// The bool is true when it was created by this call.
 fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool), String> {
@@ -248,9 +281,19 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
     let emit_app = app.clone();
     let account = id.to_string();
 
+    let script = {
+        let o = app.state::<AppState>().overlay.lock().unwrap().clone();
+        overlay_script(&o.0, &o.1)
+    };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .data_directory(store.profiles.join(id))
+        .initialization_script(script)
         .on_navigation(move |url| {
+            // The game pull tab's buttons (overlay.js): act, and go nowhere.
+            if let Some((action, place, name)) = overlay_action(url) {
+                let _ = emit_app.emit_to("main", "account-action", (account.clone(), action, place, name));
+                return false;
+            }
             if launch::is_player_uri(url.scheme()) {
                 // Hand the launch URI to Windows. Never log or store it:
                 // it carries a short-lived login ticket.
@@ -991,6 +1034,29 @@ async fn import_accounts(
 
 // ---------------------------------------------------------------- account page
 
+/// Keep the pull tab's "Saved" state and colour in step with Irish.
+#[tauri::command]
+async fn sync_overlay(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    saved: Vec<u64>,
+    accent: String,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    let js = format!(
+        "window.__irishOverlay && window.__irishOverlay.setSaved({})",
+        serde_json::to_string(&saved).map_err(|e| e.to_string())?
+    );
+    *state.overlay.lock().unwrap() = (saved, accent);
+    for (label, w) in app.webviews() {
+        if label.starts_with(ACCOUNT_PREFIX) {
+            let _ = w.eval(&js);
+        }
+    }
+    Ok(())
+}
+
 /// The address the account's page is on (for the toolbar over it).
 #[tauri::command]
 async fn account_url(webview: Webview, app: AppHandle, id: String) -> Result<Option<String>, String> {
@@ -1482,6 +1548,7 @@ fn main() {
             thumbs: Mutex::new(HashMap::new()),
             parked: Mutex::new(HashMap::new()),
             monitor: std::sync::Arc::new(Mutex::new(monitor::Monitor::default())),
+            overlay: Mutex::new((vec![], "#e5484d".into())),
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
@@ -1506,6 +1573,7 @@ fn main() {
             peek_accounts_file,
             import_accounts,
             account_url,
+            sync_overlay,
             account_nav,
             analytics,
             set_prefs,
@@ -1535,4 +1603,30 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Irish");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_actions_are_only_ours() {
+        let u = |s: &str| s.parse::<tauri::Url>().unwrap();
+        assert_eq!(
+            overlay_action(&u("https://www.roblox.com/__irish/servers?place=606849621&name=Jailbreak")),
+            Some(("servers".into(), 606849621, "Jailbreak".into()))
+        );
+        assert_eq!(overlay_action(&u("https://www.roblox.com/__irish/delete?place=1")), None);
+        assert_eq!(overlay_action(&u("https://evil.com/__irish/save?place=1")), None);
+        assert_eq!(overlay_action(&u("https://www.roblox.com/games/1")), None);
+        assert_eq!(overlay_action(&u("https://www.roblox.com/__irish/save?place=0")), None);
+    }
+
+    #[test]
+    fn overlay_script_fills_in_safely() {
+        let js = overlay_script(&[1, 2], "#123abc");
+        assert!(js.contains("new Set([1,2])") && js.contains("\"#123abc\""));
+        let js = overlay_script(&[], "red\"};alert(1);//");
+        assert!(js.contains("\"#e5484d\"") && !js.contains("alert(1)"));
+    }
 }
