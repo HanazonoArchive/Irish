@@ -299,11 +299,7 @@ fn run_hotkey(app: &AppHandle, action: &str) {
             let visible_front = !in_background(app);
             if visible_front {
                 if let Some(w) = app.get_window("main") {
-                    let _ = if app.state::<AppState>().monitor.lock().unwrap().prefs.close_to_tray {
-                        w.hide()
-                    } else {
-                        w.minimize()
-                    };
+                    let _ = w.hide();
                 }
             } else {
                 show_main(app);

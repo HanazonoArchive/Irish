@@ -1039,6 +1039,23 @@ async fn import_accounts(
 
 // ---------------------------------------------------------------- desktop
 
+/// Hide Irish's window; it keeps running in the tray.
+#[tauri::command]
+async fn hide_to_tray(webview: Webview, app: AppHandle) -> Result<(), String> {
+    require_main(&webview)?;
+    let w = app.get_window("main").ok_or("main window missing")?;
+    w.hide().map_err(|e| e.to_string())
+}
+
+/// Quit Irish for real. Roblox clients keep running.
+#[tauri::command]
+async fn quit_app(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    require_main(&webview)?;
+    state.quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
+}
+
 /// The launch presets to list in the tray menu.
 #[tauri::command]
 async fn set_tray_presets(webview: Webview, app: AppHandle, presets: Vec<desk::PresetItem>) -> Result<(), String> {
@@ -1588,14 +1605,14 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(|window, event| {
-            // Closing the window keeps Irish running in the tray (Settings).
+            // Closing the window asks the UI what to do (keep running in
+            // the tray or quit), unless Quit was already chosen.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
-                let to_tray = state.monitor.lock().unwrap().prefs.close_to_tray;
-                if window.label() == "main" && to_tray && !state.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                if window.label() == "main" && !state.quitting.load(std::sync::atomic::Ordering::SeqCst) {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let _ = app.emit_to("main", "close-requested", ());
                 }
             }
         })
@@ -1650,6 +1667,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             status,
             set_tray_presets,
+            hide_to_tray,
+            quit_app,
             autostart,
             set_autostart,
             set_hotkeys,

@@ -138,6 +138,8 @@ export const api = {
   peekAccountsFile: (content: string) => invoke<number>("peek_accounts_file", { content }),
   importAccounts: (content: string, password: string) =>
     invoke<{ added: Account[]; skipped: [string, string][] }>("import_accounts", { content, password }),
+  hideToTray: () => invoke<void>("hide_to_tray"),
+  quitApp: () => invoke<void>("quit_app"),
   setTrayPresets: (presets: { id: string; name: string }[]) => invoke<void>("set_tray_presets", { presets }),
   autostart: () => invoke<boolean>("autostart"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),

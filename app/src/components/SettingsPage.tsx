@@ -148,12 +148,17 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
         </Group>
 
         <Group title="Background & notifications">
-          <Toggle
-            label="Closing the window keeps Irish in the tray"
-            hint="Irish keeps watching your clients from the tray icon. Right-click the tray icon to start a preset, park windows or quit."
-            value={s.closeToTray}
-            onChange={(v) => set("closeToTray", v)}
-          />
+          <Row label="Close button" hint="in the tray, Irish keeps watching clients and runs presets and hotkeys">
+            <select
+              className="input py-1 text-xs"
+              value={s.closeAction}
+              onChange={(e) => set("closeAction", e.target.value as Settings["closeAction"])}
+            >
+              <option value="ask">Ask each time</option>
+              <option value="tray">Keep Irish in the tray</option>
+              <option value="quit">Quit Irish</option>
+            </select>
+          </Row>
           <Toggle
             label="Start with Windows"
             hint="Starts in the tray when you sign in to Windows (this Windows user only). Best used with the installed Irish."

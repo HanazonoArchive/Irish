@@ -19,6 +19,8 @@ type Props = {
   onAction: (pid: number, action: Action) => void;
   onArrange: (mode: "tile" | "minimize" | "park" | "unpark", pids?: number[]) => void;
   onOpenAccount: (id: string) => void;
+  /** A dialog is open over the page: hide the live previews (Windows draws them on top of everything). */
+  paused?: boolean;
   /** place id → game name, for games Irish knows */
   gameNames: Map<number, string>;
   /** The idle limit in minutes (limit + buffer) when idle ending is on. */
@@ -156,10 +158,16 @@ export function ClientsPage(p: Props) {
   const slots = useRef(new Map<number, HTMLDivElement>());
 
   // Tell Irish where each preview box is (window pixels). Only boxes fully
-  // on screen get a preview: Windows draws it on top of everything.
+  // on screen get a preview: Windows draws it on top of everything, so the
+  // previews are taken away while a menu or dialog is open over them.
+  const covered = menu != null || !!p.paused;
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
+    if (covered) {
+      api.setThumbnails([]).catch(() => {});
+      return;
+    }
     let frame = 0;
     const send = () => {
       cancelAnimationFrame(frame);
@@ -192,7 +200,7 @@ export function ClientsPage(p: Props) {
       clearInterval(t);
       api.setThumbnails([]).catch(() => {});
     };
-  }, [p.clients, p.bottomInset]);
+  }, [p.clients, p.bottomInset, covered]);
 
   const anyParked = p.clients.some((c) => c.parked);
 

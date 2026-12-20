@@ -5,6 +5,7 @@ import { ACCOUNT_BAR_HEIGHT, AccountBar } from "./components/AccountBar";
 import { Analytics } from "./components/Analytics";
 import { BottomPanel } from "./components/BottomPanel";
 import { ClientsPage } from "./components/ClientsPage";
+import { CloseDialog } from "./components/CloseDialog";
 import { Disclaimer } from "./components/Disclaimer";
 import { ChartIcon, GearIcon, MonitorIcon, ServerIcon, Spinner } from "./components/icons";
 import { ServerBrowser } from "./components/ServerBrowser";
@@ -742,6 +743,37 @@ export default function App() {
     }
   };
 
+  // ---- closing the window: tray or quit (asked, or as Settings says) ----
+  const [closing, setClosing] = useState(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  useEffect(() => {
+    const un = listen("close-requested", () => {
+      const how = settingsRef.current.closeAction;
+      if (how === "tray") void api.hideToTray();
+      else if (how === "quit") void api.quitApp();
+      else setClosing(true);
+    });
+    return () => void un.then((f) => f());
+  }, []);
+  // An account page is a native view that would cover the dialog: hide it
+  // while the dialog is up, and show it again if the dialog is cancelled.
+  useEffect(() => {
+    if (closing) void api.hideAccounts().catch(() => {});
+  }, [closing]);
+  const finishClose = (how: "tray" | "quit" | null, remember: boolean) => {
+    setClosing(false);
+    if (how && remember) setSettings({ ...settings, closeAction: how });
+    if (how === "tray") void api.hideToTray();
+    else if (how === "quit") void api.quitApp();
+    if (how !== "quit" && !isAppTab(activeTab)) {
+      void (async () => {
+        await sendBoundsRef.current?.();
+        await api.showAccount(activeTab).catch(() => {});
+      })();
+    }
+  };
+
   // ---- launch presets ----
   /** A public server with room for `n` more players: the fullest such one. */
   const pickServer = async (place: number, n: number): Promise<string | null> => {
@@ -988,6 +1020,7 @@ export default function App() {
                 onArrange={(m, pids) => void arrangeClients(m, pids)}
                 onOpenAccount={openTab}
                 gameNames={gameNames}
+                paused={closing}
                 idleLimit={settings.idleEnd ? settings.idleMinutes + settings.idleBuffer : null}
               />
             )}
@@ -1096,6 +1129,14 @@ export default function App() {
       <StatusBar status={status} clientCount={clients.length} onClients={openClients} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} lastLog={logs[0]?.text} />
 
       {!agreed && <Disclaimer onAgree={() => setAgreed(true)} />}
+      {closing && (
+        <CloseDialog
+          clients={clients.length}
+          onTray={(r) => finishClose("tray", r)}
+          onQuit={(r) => finishClose("quit", r)}
+          onCancel={() => finishClose(null, false)}
+        />
+      )}
     </div>
   );
 }
