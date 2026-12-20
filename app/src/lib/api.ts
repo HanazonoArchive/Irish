@@ -132,6 +132,14 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 export const api = {
   status: () => invoke<Status>("status"),
   multiInfo: () => invoke<MultiInfo>("multi_info"),
+  exportAccounts: (ids: string[], password: string) =>
+    invoke<{ path: string; exported: number; skipped: [string, string][] }>("export_accounts", { ids, password }),
+  revealExport: (path: string) => invoke<void>("reveal_export", { path }),
+  peekAccountsFile: (content: string) => invoke<number>("peek_accounts_file", { content }),
+  importAccounts: (content: string, password: string) =>
+    invoke<{ added: Account[]; skipped: [string, string][] }>("import_accounts", { content, password }),
+  accountUrl: (id: string) => invoke<string | null>("account_url", { id }),
+  accountNav: (id: string, action: "back" | "forward" | "reload" | "home") => invoke<void>("account_nav", { id, action }),
   analytics: (since: number) => invoke<Analytics>("analytics", { since }),
   setPrefs: (prefs: Record<string, unknown>) => invoke<void>("set_prefs", { prefs }),
   setMulti: (method: LockMethod | null, route: LaunchRoute, resetFailed = false) =>

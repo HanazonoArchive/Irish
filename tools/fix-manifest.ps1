@@ -3,11 +3,11 @@
 # the linker sees two and warns ".rsrc merge failure: multiple non-default
 # manifests", keeping only one of them. This swaps the toolchain's default
 # manifest for an empty object, so only Irish's own manifest is linked.
-# It only touches .toolchain\ inside this project, keeps a backup, and runs
+# It only touches the project's tools folder, keeps a backup, and runs
 # once (env.cmd calls it until the marker file exists).
 $ErrorActionPreference = "Stop"
-$Root = Split-Path -Parent $PSScriptRoot
-$Mingw = Join-Path $Root ".toolchain\mingw64"
+$Tc = if ($env:IRISH_TC) { $env:IRISH_TC } else { Join-Path (Split-Path -Parent $PSScriptRoot) ".toolchain" }
+$Mingw = Join-Path $Tc "mingw64"
 $Gcc = Join-Path $Mingw "bin\gcc.exe"
 $Marker = Join-Path $Mingw ".irish-no-default-manifest"
 if (Test-Path $Marker) { exit 0 }

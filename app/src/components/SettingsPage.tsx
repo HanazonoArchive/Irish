@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api } from "../lib/api";
+import { api, type Account } from "../lib/api";
 import { Logo } from "./icons";
+import { AccountTransfer } from "./AccountTransfer";
 import { MultiInstance } from "./MultiInstance";
 import { ACCENTS, DEFAULT_SETTINGS, THEMES, themeAccent, type ClientAction, type Settings, type ThemeId } from "../lib/settings";
 
@@ -14,6 +15,9 @@ type Props = {
   onClearCache: () => void;
   onShowDisclaimer: () => void;
   onOpenAnalytics: () => void;
+  accounts: Account[];
+  onAccountsChanged: () => void;
+  log: (text: string, level?: "info" | "ok" | "error") => void;
 };
 
 const ACTIONS: { id: ClientAction; name: string }[] = [
@@ -262,6 +266,10 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
           <p className="text-xs text-faint">
             Irish asks Roblox for 50 servers at a time and spaces requests apart, so it never sends a burst of requests.
           </p>
+        </Group>
+
+        <Group title="Export & import accounts">
+          <AccountTransfer accounts={p.accounts} onImported={p.onAccountsChanged} log={p.log} />
         </Group>
 
         <Group title="Data">

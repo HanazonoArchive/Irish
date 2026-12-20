@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ACCOUNT_BAR_HEIGHT, AccountBar } from "./components/AccountBar";
 import { Analytics } from "./components/Analytics";
 import { BottomPanel } from "./components/BottomPanel";
 import { ClientsPage } from "./components/ClientsPage";
@@ -844,6 +845,9 @@ export default function App() {
                 }}
                 onShowDisclaimer={() => setAgreed(false)}
                 onOpenAnalytics={openAnalytics}
+                accounts={accounts}
+                onAccountsChanged={() => void refreshAccounts()}
+                log={(text, level) => log(text, level ?? "info")}
               />
             )}
             <div className={activeTab === SERVERS_TAB ? "h-full" : "hidden"}>
@@ -896,10 +900,20 @@ export default function App() {
             {/* The account's webview is placed exactly over this box. */}
             {/* An account page is a separate native view that nothing can be
                 drawn over, so its box stops above the activity panel. */}
+            {showingAccount && (
+              <AccountBar
+                accountId={activeTab}
+                gameNames={gameNames}
+                isSaved={(place) => games.some((g) => g.placeId === place)}
+                onOpenServers={(place, name) => selectGame({ placeId: place, name: name ?? String(place) })}
+                onSaveGame={(place) => (games.some((g) => g.placeId === place) ? Promise.resolve(null) : addGame(place))}
+                log={(text, level) => log(text, level ?? "info", activeTab)}
+              />
+            )}
             <div
               ref={viewRef}
-              style={{ bottom: panelOpen ? panelHeight : 0 }}
-              className={`absolute inset-x-0 top-0 flex items-center justify-center text-xs text-muted ${showingAccount ? "" : "invisible"}`}
+              style={{ top: ACCOUNT_BAR_HEIGHT, bottom: panelOpen ? panelHeight : 0 }}
+              className={`absolute inset-x-0 flex items-center justify-center text-xs text-muted ${showingAccount ? "" : "invisible"}`}
             >
               Loading roblox.com…
             </div>

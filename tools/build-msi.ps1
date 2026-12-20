@@ -1,5 +1,5 @@
 # Builds a ready-to-use Windows x64 .msi installer for Irish into dist\.
-# Uses the project-local toolchain in .toolchain\ (and auto-caches WiX 3.14
+# Uses the project's tools folder (.toolchain\ or IRISH_TOOLCHAIN) and caches WiX 3.14
 # and the Microsoft Edge WebView2 bootstrapper if not already present).
 param(
     [switch]$SkipBuild,
@@ -12,15 +12,10 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Root = Split-Path -Parent $PSScriptRoot
-if ($Root -match " ") {
-    Write-Host "This project is in a folder whose path has a space:" -ForegroundColor Red
-    Write-Host "  $Root"
-    Write-Host "Move the project to a path with no spaces (for example C:\dev\rbx-hub) and try again."
-    exit 1
-}
-
-$Tc = Join-Path $Root ".toolchain"
+# env.cmd (run by build-msi.cmd) already worked out the project and tools
+# folders, without spaces; fall back to working them out here.
+$Root = if ($env:IRISH_ROOT) { $env:IRISH_ROOT } else { & (Join-Path $PSScriptRoot "nospace.ps1") (Split-Path -Parent $PSScriptRoot) }
+$Tc = if ($env:IRISH_TC) { $env:IRISH_TC } else { Join-Path $Root ".toolchain" }
 $CargoHome = Join-Path $Tc "cargo"
 $RustupHome = Join-Path $Tc "rustup"
 $Cargo = Join-Path $CargoHome "bin\cargo.exe"
@@ -30,7 +25,7 @@ $Node = Join-Path $Tc "node\node.exe"
 $Npm = Join-Path $Tc "node\npm.cmd"
 
 if (-not (Test-Path $Cargo) -or -not (Test-Path $Gcc) -or -not (Test-Path $Node)) {
-    throw "Toolchain is incomplete in .toolchain\. Run setup.cmd first."
+    throw "The build tools are incomplete in $Tc. Run setup.cmd first (the installer needs the project's own tools, not ones installed on the PC)."
 }
 
 $env:RUSTUP_HOME = $RustupHome
@@ -144,7 +139,7 @@ if (-not $WixDir) {
     $WixDir = Join-Path $Tc "wix"
     New-Item -ItemType Directory -Force -Path $WixDir | Out-Null
     $wixZip = Join-Path $Tc "wix314-binaries.zip"
-    Write-Host "[5/6] Downloading portable WiX Toolset 3.14 into .toolchain\wix\..."
+    Write-Host "[5/6] Downloading portable WiX Toolset 3.14 into the tools folder (wix\)..."
     Invoke-WebRequest "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -UseBasicParsing -OutFile $wixZip
     Expand-Archive -Path $wixZip -DestinationPath $WixDir -Force
     Remove-Item $wixZip -Force

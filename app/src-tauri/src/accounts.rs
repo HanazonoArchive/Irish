@@ -137,6 +137,20 @@ impl Store {
         Ok(acc)
     }
 
+    /// Give an account a colour (an imported account keeps its old one).
+    pub fn set_color(&self, id: &str, color: &str) -> Result<(), String> {
+        let ok = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if !ok {
+            return Ok(());
+        }
+        let _g = self.lock.lock().unwrap();
+        let mut list = self.read();
+        if let Some(a) = list.iter_mut().find(|a| a.id == id) {
+            a.color = color.to_string();
+        }
+        self.write(&list)
+    }
+
     pub fn forget(&self, id: &str) -> Result<(), String> {
         let _g = self.lock.lock().unwrap();
         let mut list = self.read();
@@ -150,7 +164,12 @@ impl Store {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let id = format!("p{stamp:x}");
+        // Several sign-ins (an import) can start in the same millisecond.
+        let mut n = stamp;
+        while self.profiles.join(format!("p{n:x}")).exists() {
+            n += 1;
+        }
+        let id = format!("p{n:x}");
         let dir = self.profiles.join(&id);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(PENDING_MARKER), b"").map_err(|e| e.to_string())?;

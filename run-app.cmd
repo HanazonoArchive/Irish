@@ -17,7 +17,7 @@ copy /y package-lock.json "%STAMP%" >nul
 echo Building the UI...
 call npm run build || goto :fail
 cd /d "%IRISH_ROOT%"
-"%CARGO_HOME%\bin\cargo.exe" run -p irish || goto :fail
+"%IRISH_CARGO%" run -p irish || goto :fail
 exit /b 0
 :fail
 echo.

@@ -14,6 +14,7 @@ mod memory;
 mod monitor;
 mod multi;
 mod taskbar;
+mod transfer;
 mod webjs;
 
 use accounts::{Account, Store};
@@ -782,6 +783,239 @@ async fn refresh_identity(
     Ok(found)
 }
 
+// ---------------------------------------------------------------- export / import
+
+fn save_cookie(c: &tauri::webview::Cookie<'static>) -> transfer::SavedCookie {
+    transfer::SavedCookie {
+        name: c.name().to_string(),
+        value: c.value().to_string(),
+        domain: c.domain().map(str::to_string),
+        path: c.path().map(str::to_string),
+        expires: c.expires_datetime().map(|t| t.unix_timestamp()),
+        secure: c.secure().unwrap_or(true),
+        http_only: c.http_only().unwrap_or(true),
+    }
+}
+
+fn restore_cookie(s: &transfer::SavedCookie) -> tauri::webview::Cookie<'static> {
+    let mut b = cookie::Cookie::build((s.name.clone(), s.value.clone()))
+        .domain(s.domain.clone().unwrap_or_else(|| ".roblox.com".into()))
+        .path(s.path.clone().unwrap_or_else(|| "/".into()))
+        .secure(s.secure)
+        .http_only(s.http_only);
+    if let Some(t) = s.expires.and_then(|t| cookie::time::OffsetDateTime::from_unix_timestamp(t).ok()) {
+        b = b.expires(t);
+    }
+    b.build()
+}
+
+/// Wait for a roblox.com page to say who is signed in.
+async fn wait_identity(w: &Webview, tries: u32) -> Option<accounts::Identity> {
+    for _ in 0..tries {
+        if let Some(who) = webjs::identity(w).await {
+            return Some(who);
+        }
+        sleep_ms(1500).await;
+    }
+    None
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    exported: usize,
+    /// (account name, why it was left out)
+    skipped: Vec<(String, String)>,
+}
+
+/// Write the chosen accounts' roblox.com logins to a password-encrypted file
+/// in Downloads (see transfer.rs).
+#[tauri::command]
+async fn export_accounts(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+    ids: Vec<String>,
+    password: String,
+) -> Result<ExportResult, String> {
+    require_main(&webview)?;
+    if password.chars().count() < 8 {
+        return Err("Use a password of at least 8 characters.".into());
+    }
+    let mut accounts = vec![];
+    let mut skipped = vec![];
+    for id in ids {
+        check_id(&id)?;
+        let Some(acc) = store.get(&id) else { continue };
+        let name = acc.display_name.clone().or(acc.username.clone()).unwrap_or_else(|| id.clone());
+        let (w, created) = ensure_view(&app, &id, HOME_URL)?;
+        let who = wait_identity(&w, 10).await;
+        let cookies = match who {
+            Some(_) => {
+                let w2 = w.clone();
+                let url: tauri::Url = "https://www.roblox.com/".parse().unwrap();
+                // Reading cookies waits on the UI thread: never do it on this one.
+                tauri::async_runtime::spawn_blocking(move || w2.cookies_for_url(url))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?
+            }
+            None => vec![],
+        };
+        if created {
+            close_view(&app, &state, &id);
+        }
+        let saved: Vec<transfer::SavedCookie> = cookies.iter().map(save_cookie).collect();
+        let Some(who) = who.filter(|_| saved.iter().any(|c| c.name == ".ROBLOSECURITY")) else {
+            skipped.push((name, "not signed in right now".into()));
+            continue;
+        };
+        accounts.push(transfer::ExportedAccount {
+            user_id: who.id,
+            username: who.name.clone(),
+            display_name: if who.display_name.is_empty() { who.name.clone() } else { who.display_name.clone() },
+            color: acc.color.clone(),
+            cookies: saved,
+        });
+    }
+    if accounts.is_empty() {
+        return Err("None of these accounts is signed in right now, so there's nothing to export.".into());
+    }
+    let now = std::time::SystemTime::now();
+    let payload = transfer::Payload {
+        exported_at: now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+        accounts,
+    };
+    let exported = payload.accounts.len();
+    let file = transfer::seal(&payload, &password)?;
+    let dir = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
+    let path = dir.join(transfer::file_name(now));
+    std::fs::write(&path, file).map_err(|e| format!("Couldn't save the file: {e}"))?;
+    Ok(ExportResult { path: path.display().to_string(), exported, skipped })
+}
+
+/// Show an exported file in Explorer.
+#[tauri::command]
+async fn reveal_export(webview: Webview, path: String) -> Result<(), String> {
+    require_main(&webview)?;
+    let p = std::path::PathBuf::from(&path);
+    if p.extension().and_then(|e| e.to_str()) != Some(transfer::EXTENSION) {
+        return Err("not an Irish export".into());
+    }
+    let dir = p.parent().ok_or("no folder")?;
+    open::that_detached(dir).map_err(|e| e.to_string())
+}
+
+/// How many accounts a file holds (no password needed).
+#[tauri::command]
+async fn peek_accounts_file(webview: Webview, content: String) -> Result<usize, String> {
+    require_main(&webview)?;
+    transfer::peek(&content)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportResult {
+    added: Vec<Account>,
+    skipped: Vec<(String, String)>,
+}
+
+/// Put each account from an export file into a new profile, then check with
+/// roblox.com that it's really signed in before keeping it.
+#[tauri::command]
+async fn import_accounts(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+    content: String,
+    password: String,
+) -> Result<ImportResult, String> {
+    require_main(&webview)?;
+    let payload = transfer::open(&content, &password)?;
+    let mut added = vec![];
+    let mut skipped = vec![];
+    let total = payload.accounts.len();
+    for (i, a) in payload.accounts.into_iter().enumerate() {
+        let name = a.display_name.clone();
+        let _ = app.emit_to("main", "import-progress", (i + 1, total, name.clone()));
+        if store.find_user(a.user_id).is_some() {
+            skipped.push((name, "already in Irish".into()));
+            continue;
+        }
+        let id = store.new_pending()?;
+        let (w, _) = ensure_view(&app, &id, "about:blank")?;
+        let mut ok = true;
+        for c in &a.cookies {
+            let w2 = w.clone();
+            let cookie = restore_cookie(c);
+            let set = tauri::async_runtime::spawn_blocking(move || w2.set_cookie(cookie)).await;
+            if !matches!(set, Ok(Ok(()))) {
+                ok = false;
+            }
+        }
+        let who = if ok {
+            let _ = w.navigate(HOME_URL.parse().unwrap());
+            sleep_ms(1500).await;
+            wait_identity(&w, 12).await
+        } else {
+            None
+        };
+        match who {
+            Some(who) if who.id == a.user_id => {
+                let acc = store.set_identity(&id, &who)?;
+                let _ = store.set_color(&id, &a.color);
+                // Let WebView2 write the login to disk before closing.
+                sleep_ms(800).await;
+                close_view(&app, &state, &id);
+                added.push(Account { color: if a.color.len() == 7 { a.color.clone() } else { acc.color.clone() }, ..acc });
+            }
+            other => {
+                close_view(&app, &state, &id);
+                let _ = delete_profile(&app, &id).await;
+                skipped.push((
+                    name,
+                    match other {
+                        Some(_) => "the file's login belongs to a different user".into(),
+                        None if !ok => "Irish couldn't restore its login".into(),
+                        None => "Roblox signed this session out (sessions can be tied to the network they came from). Sign it in again".into(),
+                    },
+                ));
+            }
+        }
+    }
+    Ok(ImportResult { added, skipped })
+}
+
+// ---------------------------------------------------------------- account page
+
+/// The address the account's page is on (for the toolbar over it).
+#[tauri::command]
+async fn account_url(webview: Webview, app: AppHandle, id: String) -> Result<Option<String>, String> {
+    require_main(&webview)?;
+    check_id(&id)?;
+    Ok(app.get_webview(&label_for(&id)).and_then(|w| w.url().ok()).map(|u| u.to_string()))
+}
+
+/// Back, forward, reload or home on an account page.
+#[tauri::command]
+async fn account_nav(webview: Webview, app: AppHandle, id: String, action: String) -> Result<(), String> {
+    require_main(&webview)?;
+    check_id(&id)?;
+    let w = app.get_webview(&label_for(&id)).ok_or("That account's page isn't open.")?;
+    touch(&app, &id);
+    let r = match action.as_str() {
+        "back" => w.eval("history.back()"),
+        "forward" => w.eval("history.forward()"),
+        "reload" => w.reload(),
+        "home" => w.navigate(HOME_URL.parse().unwrap()),
+        _ => return Err("unknown action".into()),
+    };
+    r.map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------- tabs
 
 #[tauri::command]
@@ -1267,6 +1501,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            export_accounts,
+            reveal_export,
+            peek_accounts_file,
+            import_accounts,
+            account_url,
+            account_nav,
             analytics,
             set_prefs,
             multi_info,
