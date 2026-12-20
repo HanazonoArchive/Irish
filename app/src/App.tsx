@@ -199,9 +199,9 @@ export default function App() {
     }
     setTimeout(() => void refreshClients(), 400);
   };
-  const arrangeClients = async (mode: "tile" | "minimize" | "park" | "unpark") => {
+  const arrangeClients = async (mode: "tile" | "minimize" | "park" | "unpark", pids?: number[]) => {
     try {
-      await api.arrangeClients(clients.map((c) => c.pid), mode);
+      await api.arrangeClients(pids ?? clients.map((c) => c.pid), mode);
     } catch (e) {
       log(errorText(e), "error");
     }
@@ -985,7 +985,8 @@ export default function App() {
                 setHideTaskbar={setHideTaskbar}
                 bottomInset={panelOpen ? panelHeight : 0}
                 onAction={(pid, a) => void clientAction(pid, a)}
-                onArrange={(m) => void arrangeClients(m)}
+                onArrange={(m, pids) => void arrangeClients(m, pids)}
+                onOpenAccount={openTab}
                 gameNames={gameNames}
                 idleLimit={settings.idleEnd ? settings.idleMinutes + settings.idleBuffer : null}
               />

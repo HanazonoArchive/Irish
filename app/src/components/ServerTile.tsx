@@ -1,6 +1,7 @@
 import type { Server } from "../lib/api";
 import { GRADE_BADGE, type ServerView } from "../lib/serverInfo";
-import { BookmarkIcon, CopyIcon, PlayIcon } from "./icons";
+import type { MouseEvent, ReactNode } from "react";
+import { PlayIcon } from "./icons";
 
 /** Fixed height so the grid can work out how many fit. */
 export const TILE_HEIGHT = 190;
@@ -21,12 +22,12 @@ type Props = {
   canJoin: boolean;
   onOpen: () => void;
   onJoin: () => void;
-  onToggleSave: () => void;
-  onCopy: (text: string, what: string) => void;
+  /** Right-click: save, copy and the rest (built by ServerBrowser). */
+  onMenu: (e: MouseEvent) => void;
 };
 
 /** RBX Server Manager tile: dotted header with chips and short code, then details. */
-export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin, onOpen, onJoin, onToggleSave, onCopy }: Props) {
+export function ServerTile({ server: s, view: v, gameName, gone, canJoin, onOpen, onJoin, onMenu }: Props) {
   const caveat = v.friendNames.length ? (
     <span className="text-deal">
       {v.friendNames.length === 1 ? "Friend: " : "Friends: "}
@@ -40,7 +41,7 @@ export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin,
   ) : v.free === 0 && s.maxPlayers > 0 ? (
     <span className="text-caveat">Server currently full</span>
   ) : (
-    <span className="text-faint">Click to see server details</span>
+    <span className="text-faint">Click for details · right-click for more</span>
   );
 
   return (
@@ -48,6 +49,7 @@ export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin,
       role="button"
       tabIndex={0}
       onClick={onOpen}
+      onContextMenu={onMenu}
       onKeyDown={(e) => e.key === "Enter" && onOpen()}
       style={{ height: TILE_HEIGHT }}
       className={`group flex cursor-pointer flex-col overflow-hidden rounded-md border bg-surface transition-colors hover:border-line-strong ${
@@ -69,12 +71,6 @@ export function ServerTile({ server: s, view: v, gameName, gone, saved, canJoin,
             className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
-            <TileBtn title={saved ? "Unsave" : "Save server"} active={saved ? "saved" : undefined} onClick={onToggleSave}>
-              <BookmarkIcon filled={saved} width={12} height={12} />
-            </TileBtn>
-            <TileBtn title="Copy short code" onClick={() => onCopy(v.code, "Short code")}>
-              <CopyIcon width={12} height={12} />
-            </TileBtn>
             <TileBtn title="Join server" join disabled={gone || !canJoin} onClick={onJoin}>
               <PlayIcon width={12} height={12} />
             </TileBtn>
@@ -120,7 +116,7 @@ function TileBtn({
 }: {
   title: string;
   onClick: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
   join?: boolean;
   active?: "saved";
   disabled?: boolean;

@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
 import { describeServer } from "../lib/serverInfo";
 import { usePersistent } from "../lib/storage";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { ServerDrawer } from "./ServerDrawer";
 import { ServerTile, TILE_HEIGHT } from "./ServerTile";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
-  BookmarkIcon,
   ChevronIcon,
   GamepadIcon,
   PlayIcon,
@@ -16,7 +16,6 @@ import {
   Spinner,
   StarIcon,
   UsersIcon,
-  XIcon,
 } from "./icons";
 
 type Props = {
@@ -86,6 +85,27 @@ export function ServerBrowser(p: Props) {
   const [jobError, setJobError] = useState<string | null>(null);
   const [showExtras, setShowExtras] = usePersistent("showExtras", false);
   const savedIds = new Set(p.saved.map((s) => s.jobId));
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+  /** Right-click on a server (tile or Saved & recent row). */
+  const serverMenu = (e: MouseEvent, place: number, jobId: string, opts: { recent?: boolean; gone?: boolean; details?: () => void }) => {
+    e.preventDefault();
+    const isSaved = savedIds.has(jobId);
+    const link = `https://www.roblox.com/games/start?placeId=${place}&gameInstanceId=${jobId}`;
+    const items: MenuItem[] = [
+      { header: `Server ${shortId(jobId)}` },
+      { label: "Join", disabled: opts.gone || !p.canJoin, hint: p.joinLabel, onClick: () => p.onJoin(place, jobId) },
+    ];
+    if (opts.details) items.push({ label: "Details", onClick: opts.details });
+    items.push(
+      { label: isSaved ? "Unsave" : "Save server", onClick: () => p.onToggleSave(place, jobId) },
+      { separator: true },
+      { label: "Copy Job ID", onClick: () => copy(jobId, "Job ID") },
+      { label: "Copy join link", hint: "Anyone signed in to Roblox can open it to join this server", onClick: () => copy(link, "Join link") },
+    );
+    if (opts.recent && !isSaved) items.push({ separator: true }, { label: "Forget", onClick: () => p.onForgetRecent(jobId) });
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
 
   // Friends who are in the game currently loaded.
   const friendsHere = useMemo(
@@ -286,37 +306,19 @@ export function ServerBrowser(p: Props) {
             </label>
           )}
           <span className="mx-1 h-4 w-px bg-line" />
-          <Segmented
-            value={p.sortMode}
-            onChange={p.setSortMode}
-            options={[
-              ["most", "Most players"],
-              ["fewest", "Fewest"],
-              ["ping", "Lowest ping"],
-            ]}
-          />
-          <Chip on={p.filters.lowPing} onClick={() => setFilter("lowPing")}>
-            Ping &lt; 100
-          </Chip>
-          <Chip on={p.filters.freeSlots} onClick={() => setFilter("freeSlots")}>
-            2+ free
-          </Chip>
-          <Chip
-            on={p.filters.friendsOnly}
-            disabled={!p.canFetchFriends}
-            title={p.canFetchFriends ? "Only servers with your primary account's friends" : "Sign in a primary account first"}
-            onClick={() => {
-              if (!p.filters.friendsOnly && !p.friends) p.onFetchFriends();
-              setFilter("friendsOnly");
+          <FiltersMenu
+            sortMode={p.sortMode}
+            setSortMode={p.setSortMode}
+            filters={p.filters}
+            toggle={(k) => {
+              if (k === "friendsOnly" && !p.filters.friendsOnly && !p.friends) p.onFetchFriends();
+              setFilter(k);
             }}
-          >
-            {p.friendsLoading ? <Spinner width={11} height={11} /> : <UsersIcon width={12} height={12} />} Friends
-          </Chip>
-          {p.friends && (
-            <button className="icon-btn size-5" title="Refresh friends" onClick={p.onFetchFriends} disabled={p.friendsLoading}>
-              <RefreshIcon width={11} height={11} />
-            </button>
-          )}
+            canFetchFriends={p.canFetchFriends}
+            friendsLoading={p.friendsLoading}
+            hasFriends={!!p.friends}
+            onRefreshFriends={p.onFetchFriends}
+          />
           <span className="flex-1" />
           {p.servers.length > 0 && (
             <span className="text-[11px] text-faint">
@@ -394,7 +396,16 @@ export function ServerBrowser(p: Props) {
                 const st = p.statuses[w.jobId];
                 const gone = st?.status === "gone";
                 return (
-                  <li key={w.jobId} className={`flex items-center gap-3 px-3 py-1.5 ${gone ? "opacity-45" : ""}`}>
+                  <li
+                    key={w.jobId}
+                    role="button"
+                    tabIndex={0}
+                    title={gone ? "This server has ended" : "Click to join · right-click for more"}
+                    onClick={() => !gone && p.canJoin && p.onJoin(w.placeId, w.jobId)}
+                    onKeyDown={(e) => e.key === "Enter" && !gone && p.canJoin && p.onJoin(w.placeId, w.jobId)}
+                    onContextMenu={(e) => serverMenu(e, w.placeId, w.jobId, { recent: w.kind === "recent", gone })}
+                    className={`flex cursor-pointer items-center gap-3 px-3 py-1.5 hover:bg-surface-2 ${gone ? "opacity-45" : ""}`}
+                  >
                     <StatusDot status={st} />
                     <span className="w-14 shrink-0 text-[11px]">
                       {w.kind === "saved" ? (
@@ -410,22 +421,6 @@ export function ServerBrowser(p: Props) {
                       <span className="ml-3 text-faint">place {w.placeId}</span>
                     </span>
                     <StatusText status={st} />
-                    <button
-                      className="btn px-2.5 py-0.5 text-xs"
-                      disabled={gone || !p.canJoin}
-                      onClick={() => p.onJoin(w.placeId, w.jobId)}
-                    >
-                      Join
-                    </button>
-                    {w.kind === "saved" ? (
-                      <button className="icon-btn size-6 text-gold" title="Unsave" onClick={() => p.onToggleSave(w.placeId, w.jobId)}>
-                        <BookmarkIcon filled width={14} height={14} />
-                      </button>
-                    ) : (
-                      <button className="icon-btn size-6" title="Forget" onClick={() => p.onForgetRecent(w.jobId)}>
-                        <XIcon width={13} height={13} />
-                      </button>
-                    )}
                   </li>
                 );
               })}
@@ -466,8 +461,10 @@ export function ServerBrowser(p: Props) {
                   canJoin={p.canJoin}
                   onOpen={() => setOpenId(s.id)}
                   onJoin={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
-                  onToggleSave={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
-                  onCopy={copy}
+                  onMenu={(e) => {
+                    if (p.loadedPlace)
+                      serverMenu(e, p.loadedPlace, s.id, { gone: p.statuses[s.id]?.status === "gone", details: () => setOpenId(s.id) });
+                  }}
                 />
               ))}
             </div>
@@ -498,6 +495,7 @@ export function ServerBrowser(p: Props) {
         )}
       </div>
 
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {openServer && p.loadedPlace && (
         <ServerDrawer
           server={openServer}
@@ -544,32 +542,6 @@ function Segmented<T extends string>({
   );
 }
 
-function Chip({
-  on,
-  onClick,
-  children,
-  disabled,
-  title,
-}: {
-  on: boolean;
-  onClick: () => void;
-  children: ReactNode;
-  disabled?: boolean;
-  title?: string;
-}) {
-  return (
-    <button
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-40 ${
-        on ? "border-iris bg-iris-soft text-ink" : "border-line text-muted hover:text-ink"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
 
 function StatusDot({ status }: { status?: LiveStatus }) {
   const cls =
@@ -598,5 +570,103 @@ function StatusText({ status }: { status?: LiveStatus }) {
     <span className={`${cls} text-warn`} title="Not in the first 200 servers. It may still be running.">
       Not found yet
     </span>
+  );
+}
+
+const SORTS: [SortMode, string][] = [
+  ["most", "Most players"],
+  ["fewest", "Fewest players"],
+  ["ping", "Lowest ping"],
+];
+
+function FilterRow(p: { label: ReactNode; checked: boolean; disabled?: boolean; title?: string; onClick: () => void; extra?: ReactNode }) {
+  return (
+    <label className={`flex items-center gap-2 px-3 py-1.5 ${p.disabled ? "opacity-45" : "cursor-pointer hover:bg-surface"}`} title={p.title}>
+      <input type="checkbox" className="accent-iris" checked={p.checked} disabled={p.disabled} onChange={p.onClick} />
+      <span className="flex-1">{p.label}</span>
+      {p.extra}
+    </label>
+  );
+}
+
+/** Sort and filters folded into one button; it shows how many filters are on. */
+function FiltersMenu(p: {
+  sortMode: SortMode;
+  setSortMode: (m: SortMode) => void;
+  filters: Filters;
+  toggle: (k: keyof Filters) => void;
+  canFetchFriends: boolean;
+  friendsLoading: boolean;
+  hasFriends: boolean;
+  onRefreshFriends: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const on = Object.values(p.filters).filter(Boolean).length;
+  const sortName = SORTS.find(([k]) => k === p.sortMode)?.[1] ?? "";
+  return (
+    <div ref={ref} className="relative">
+      <button
+        className={`btn py-0.5 text-xs ${on ? "border-iris/60 text-ink" : ""}`}
+        title="Sort and filters"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {sortName}
+        {on > 0 && <span className="rounded bg-iris px-1 text-[10px] font-semibold text-white">{on} filter{on === 1 ? "" : "s"}</span>}
+        <ChevronIcon width={11} height={11} className={open ? "rotate-180" : ""} />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-40 mt-1 w-60 rounded-md border border-line-strong bg-surface-2 py-1 text-[13px] text-ink shadow-xl">
+          <div className="px-3 pb-1 pt-1.5 font-mono text-[10.5px] uppercase tracking-wider text-faint">Sort</div>
+          {SORTS.map(([k, label]) => (
+            <label key={k} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-surface">
+              <input type="radio" name="irish-sort" className="accent-iris" checked={p.sortMode === k} onChange={() => p.setSortMode(k)} />
+              {label}
+            </label>
+          ))}
+          <div className="my-1 h-px bg-line" />
+          <div className="px-3 pb-1 pt-1 font-mono text-[10.5px] uppercase tracking-wider text-faint">Only show</div>
+          <FilterRow label="Ping under 100 ms" checked={p.filters.lowPing} onClick={() => p.toggle("lowPing")} />
+          <FilterRow label="2 or more free slots" checked={p.filters.freeSlots} onClick={() => p.toggle("freeSlots")} />
+          <FilterRow
+            label={
+              <span className="flex items-center gap-1.5">
+                Servers with friends {p.friendsLoading && <Spinner width={11} height={11} />}
+              </span>
+            }
+            checked={p.filters.friendsOnly}
+            disabled={!p.canFetchFriends}
+            title={p.canFetchFriends ? "Your primary account's friends in this game" : "Sign in a primary account first"}
+            onClick={() => p.toggle("friendsOnly")}
+            extra={
+              p.hasFriends ? (
+                <button
+                  className="icon-btn size-5"
+                  title="Refresh friends"
+                  disabled={p.friendsLoading}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    p.onRefreshFriends();
+                  }}
+                >
+                  <RefreshIcon width={11} height={11} />
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
+    </div>
   );
 }
