@@ -752,48 +752,52 @@ export default function App() {
     return best?.id ?? null;
   };
 
-  const runPreset = async (presetId: string) => {
-    const p = presets.find((x) => x.id === presetId);
-    if (!p) return log("That preset no longer exists", "error");
+  /** Join accounts to a game together: the given server, or one with room for all. */
+  const joinTogether = async (label: string, place: number, gameName: string, ids: string[], gapSecs: number, jobId?: string | null) => {
     if (joining) return log("Another join is still running", "error");
-    const targets = p.accountIds.filter((id) => byId.get(id)?.userId);
-    const missing = p.accountIds.length - targets.length;
-    if (!targets.length) return log(`Preset ${p.name}: none of its accounts is signed in`, "error");
-    let job = p.jobId ?? null;
+    const targets = ids.filter((id) => byId.get(id)?.userId);
+    const missing = ids.length - targets.length;
+    if (!targets.length) return log(`${label}: none of these accounts is signed in`, "error");
+    let job = jobId ?? null;
     try {
       if (!job) {
-        job = await pickServer(p.placeId, targets.length);
-        if (!job) return log(`Preset ${p.name}: no public server with room right now`, "error");
+        job = await pickServer(place, targets.length);
+        if (!job) return log(`${label}: no public server with room right now`, "error");
       }
       log(
-        `Preset ${p.name}: ${targets.length} account${targets.length === 1 ? "" : "s"} into ${p.gameName}${
+        `${label}: ${targets.length} account${targets.length === 1 ? "" : "s"} into ${gameName}${
           missing ? ` (${missing} not signed in, skipped)` : ""
         }`,
       );
-      await joinWith(p.placeId, job, targets, p.gap);
+      await joinWith(place, job, targets, gapSecs);
     } catch (e) {
-      log(`Preset ${p.name}: ${errorText(e)}`, "error");
+      log(`${label}: ${errorText(e)}`, "error");
     }
+  };
+
+  const runPreset = async (presetId: string) => {
+    const p = presets.find((x) => x.id === presetId);
+    if (!p) return log("That preset no longer exists", "error");
+    await joinTogether(`Preset ${p.name}`, p.placeId, p.gameName, p.accountIds, p.gap, p.jobId);
   };
   const runPresetRef = useRef(runPreset);
   runPresetRef.current = runPreset;
 
-  const savePreset = (name: string) => {
-    if (!loadedPlace || !joinTargets.length) return;
-    const game = currentGame?.name ?? String(loadedPlace);
+  const savePreset = (x: { name: string; game: SavedGame; accountIds: string[]; gap: number }) => {
     setPresets((list) => [
       ...list,
       {
         id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-        name: name.trim() || `${game} · ${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}`,
-        placeId: loadedPlace,
-        gameName: game,
-        accountIds: joinTargets,
-        gap,
+        name: x.name,
+        placeId: x.game.placeId,
+        gameName: x.game.name,
+        accountIds: x.accountIds,
+        gap: x.gap,
         jobId: null,
       },
     ]);
-    log(`Saved a launch preset for ${game}`, "ok");
+    if (!games.some((g) => g.placeId === x.game.placeId)) setGames((g) => [...g, x.game]);
+    log(`Saved preset “${x.name}”`, "ok");
   };
 
   // The tray menu lists presets and can start them.
@@ -821,10 +825,13 @@ export default function App() {
     if (ids.length) setLastServers((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, seen[id]])) }));
   }, [clients, lastServers, setLastServers]);
 
-  const rejoinLast = (id: string) => {
-    const last = lastServers[id];
-    if (!last) return;
-    void joinWith(last.placeId, last.jobId, [id], 0);
+  /** Send accounts back to the server each was last in, one after another. */
+  const rejoinLast = async (ids: string[]) => {
+    if (joining) return log("Another join is still running", "error");
+    for (const id of ids) {
+      const last = lastServers[id];
+      if (last) await joinWith(last.placeId, last.jobId, [id], 0);
+    }
   };
 
   // ---- global hotkeys (registered by Rust; see desk.rs) ----
@@ -906,7 +913,12 @@ export default function App() {
           onMeta={(id, m) => setAccountMeta((all) => ({ ...all, [id]: m }))}
           lastServers={lastServers}
           gameNames={gameNames}
-          onRejoin={rejoinLast}
+          onRejoin={(ids) => void rejoinLast(ids)}
+          loadedGame={currentGame}
+          onJoinTogether={(ids, g) => void joinTogether("Join", g.placeId, g.name, ids, gap)}
+          onSavePreset={savePreset}
+          defaultGap={gap}
+          log={(text, level) => log(text, level ?? "info")}
           joining={joining}
           presets={presets}
           onRunPreset={(id) => void runPreset(id)}
@@ -1040,7 +1052,6 @@ export default function App() {
                 onForgetRecent={(id) => setRecent((r) => r.filter((x) => x.jobId !== id))}
                 joinMode={joinMode}
                 tags={allTags}
-                onSavePreset={savePreset}
                 setJoinMode={setJoinMode}
                 gap={gap}
                 setGap={setGap}
