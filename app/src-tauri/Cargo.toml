@@ -21,6 +21,7 @@ tauri = { version = "2", features = ["unstable", "tray-icon"] }
 open = "5"
 tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
 aes-gcm = "0.10"
 argon2 = "0.5"
 base64 = "0.22"

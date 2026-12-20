@@ -228,7 +228,7 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
                   max={240}
                   className="input w-16 py-1 text-xs"
                   value={s.idleMinutes}
-                  onChange={(e) => set("idleMinutes", Math.max(1, Math.min(240, Number(e.target.value) || 20)))}
+                  onChange={(e) => set("idleMinutes", Math.max(1, Math.min(240, Math.round(Number(e.target.value)) || 20)))}
                 />
                 min + buffer
                 <input
@@ -237,7 +237,7 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
                   max={30}
                   className="input w-14 py-1 text-xs"
                   value={s.idleBuffer}
-                  onChange={(e) => set("idleBuffer", Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
+                  onChange={(e) => set("idleBuffer", Math.max(0, Math.min(30, Math.round(Number(e.target.value)) || 0)))}
                 />
                 min
               </span>

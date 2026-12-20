@@ -14,6 +14,8 @@ pub const PALETTE: [&str; 10] = [
 
 /// A folder with this file is a sign-in still in progress (or abandoned).
 const PENDING_MARKER: &str = ".irish-pending";
+/// A removed account whose folder couldn't be deleted yet.
+const REMOVED_MARKER: &str = ".irish-removed";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +82,7 @@ impl Store {
         if let Ok(entries) = std::fs::read_dir(&self.profiles) {
             let mut dirs: Vec<String> = entries
                 .filter_map(|e| e.ok())
-                .filter(|e| e.path().is_dir() && !e.path().join(PENDING_MARKER).exists())
+                .filter(|e| e.path().is_dir() && !is_marked(&e.path()))
                 .filter_map(|e| e.file_name().into_string().ok())
                 .filter(|n| rbx_core::launch::is_valid_account_name(n))
                 .collect();
@@ -158,6 +160,15 @@ impl Store {
         self.write(&list)
     }
 
+    /// Mark a folder as removed, so it's never listed again even if it
+    /// can't be deleted right away.
+    pub fn mark_removed(&self, id: &str) {
+        let dir = self.profiles.join(id);
+        if dir.is_dir() {
+            let _ = std::fs::write(dir.join(REMOVED_MARKER), b"");
+        }
+    }
+
     /// Make an empty profile folder for a sign-in in progress.
     pub fn new_pending(&self) -> Result<String, String> {
         let stamp = std::time::SystemTime::now()
@@ -179,12 +190,16 @@ impl Store {
     fn clean_abandoned_sign_ins(&self) {
         if let Ok(entries) = std::fs::read_dir(&self.profiles) {
             for e in entries.filter_map(|e| e.ok()) {
-                if e.path().join(PENDING_MARKER).exists() {
+                if is_marked(&e.path()) {
                     let _ = std::fs::remove_dir_all(e.path());
                 }
             }
         }
     }
+}
+
+fn is_marked(dir: &Path) -> bool {
+    dir.join(PENDING_MARKER).exists() || dir.join(REMOVED_MARKER).exists()
 }
 
 #[cfg(test)]
@@ -209,6 +224,15 @@ mod tests {
         assert_ne!(a.color, l[0].color);
         assert_eq!(s.list().len(), 2);
         assert!(s.find_user(42).is_some());
+
+        // A removed account whose folder is still there isn't listed again.
+        std::fs::create_dir_all(s.profiles.join("gone")).unwrap();
+        assert_eq!(s.list().len(), 3);
+        s.mark_removed("gone");
+        s.forget("gone").unwrap();
+        assert_eq!(s.list().len(), 2);
+        assert!(Store::new(&root).unwrap().list().iter().all(|a| a.id != "gone"));
+        assert!(!s.profiles.join("gone").exists(), "cleaned at the next start");
 
         s.forget(&p).unwrap();
         std::fs::remove_dir_all(s.profiles.join(&p)).unwrap();
