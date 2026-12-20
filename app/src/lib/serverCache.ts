@@ -14,6 +14,10 @@ export type CacheEntry = {
 
 const KEY = "irish.serverCache";
 const MAX_GAMES = 6; // keeps browser storage well under its limit
+// Servers kept per game. A full list of a huge game can run to megabytes,
+// and full storage would stop settings from saving. The list on screen keeps
+// everything; only the copy for next time is cut.
+const MAX_SERVERS = 2000;
 
 function readAll(): CacheEntry[] {
   try {
@@ -50,7 +54,7 @@ export function writeCache(entry: CacheEntry) {
   // Only the fields the UI uses, to keep it small.
   const slim: CacheEntry = {
     ...entry,
-    servers: entry.servers.map(({ id, maxPlayers, playing, fps, ping }) => ({ id, maxPlayers, playing, fps, ping })),
+    servers: entry.servers.slice(0, MAX_SERVERS).map(({ id, maxPlayers, playing, fps, ping }) => ({ id, maxPlayers, playing, fps, ping })),
   };
   const rest = readAll().filter((x) => !(x.placeId === entry.placeId && x.ascending === entry.ascending));
   writeAll([slim, ...rest].slice(0, MAX_GAMES));

@@ -60,6 +60,9 @@ struct AppState {
     hotkeys: Mutex<desk::Hotkeys>,
     /// Quit was chosen from the tray: let the window close for real.
     quitting: std::sync::atomic::AtomicBool,
+    /// Close-button presses sent to the UI, and the last one it answered.
+    close_asked: std::sync::atomic::AtomicU64,
+    close_seen: std::sync::atomic::AtomicU64,
 }
 
 fn touch(app: &AppHandle, id: &str) {
@@ -289,6 +292,8 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
     let url = start.parse().map_err(|_| "bad URL")?;
     let emit_app = app.clone();
     let account = id.to_string();
+    // The page the tab is on: launch links are only followed from roblox.com.
+    let page = std::sync::Arc::new(Mutex::new(String::new()));
 
     let script = {
         let o = app.state::<AppState>().overlay.lock().unwrap().clone();
@@ -306,10 +311,19 @@ fn ensure_view(app: &AppHandle, id: &str, start: &str) -> Result<(Webview, bool)
             if launch::is_player_uri(url.scheme()) {
                 // Hand the launch URI to Windows. Never log or store it:
                 // it carries a short-lived login ticket.
-                if let Err(e) = launch_uri(&emit_app, &account, url.as_str()) {
+                let from = page.lock().unwrap().clone();
+                let r = if launcher::is_roblox_origin(&from) {
+                    launch_uri(&emit_app, &account, url.as_str())
+                } else {
+                    Err("Roblox launch links are only followed from roblox.com pages.".into())
+                };
+                if let Err(e) = r {
                     let _ = emit_app.emit_to("main", "launch-failed", (account.clone(), e));
                 }
                 return false;
+            }
+            if matches!(url.scheme(), "https" | "http") {
+                *page.lock().unwrap() = url.as_str().to_string();
             }
             true
         });
@@ -919,6 +933,7 @@ async fn export_accounts(
     store: State<'_, Store>,
     ids: Vec<String>,
     password: String,
+    stamp: Option<String>,
 ) -> Result<ExportResult, String> {
     require_main(&webview)?;
     if password.chars().count() < 8 {
@@ -969,9 +984,19 @@ async fn export_accounts(
         accounts,
     };
     let exported = payload.accounts.len();
-    let file = transfer::seal(&payload, &password)?;
+    // Argon2 takes a moment of CPU: not on the async runtime's threads.
+    let file = tauri::async_runtime::spawn_blocking(move || transfer::seal(&payload, &password))
+        .await
+        .map_err(|e| e.to_string())??;
     let dir = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
-    let path = dir.join(transfer::file_name(now));
+    let mut n = 1;
+    let path = loop {
+        let p = dir.join(transfer::file_name(stamp.as_deref(), now, n));
+        if !p.exists() || n >= 99 {
+            break p;
+        }
+        n += 1;
+    };
     std::fs::write(&path, file).map_err(|e| format!("Couldn't save the file: {e}"))?;
     Ok(ExportResult { path: path.display().to_string(), exported, skipped })
 }
@@ -1014,7 +1039,9 @@ async fn import_accounts(
     password: String,
 ) -> Result<ImportResult, String> {
     require_main(&webview)?;
-    let payload = transfer::open(&content, &password)?;
+    let payload = tauri::async_runtime::spawn_blocking(move || transfer::open(&content, &password))
+        .await
+        .map_err(|e| e.to_string())??;
     let mut added = vec![];
     let mut skipped = vec![];
     let total = payload.accounts.len();
@@ -1077,6 +1104,15 @@ async fn hide_to_tray(webview: Webview, app: AppHandle) -> Result<(), String> {
     require_main(&webview)?;
     let w = app.get_window("main").ok_or("main window missing")?;
     w.hide().map_err(|e| e.to_string())
+}
+
+/// The UI got the close-button event (it isn't frozen).
+#[tauri::command]
+async fn close_seen(webview: Webview, state: State<'_, AppState>) -> Result<(), String> {
+    require_main(&webview)?;
+    let asked = state.close_asked.load(std::sync::atomic::Ordering::SeqCst);
+    state.close_seen.fetch_max(asked, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
 }
 
 /// Quit Irish for real. Roblox clients keep running.
@@ -1424,6 +1460,9 @@ async fn list_clients(
                 if let Some(n) = account_id.as_ref().and_then(|a| names.get(a)) {
                     let _ = clients::set_title(p.pid, &format!("Roblox · {n}"));
                 }
+            } else {
+                // Turned off: put back the name Roblox gives its window.
+                let _ = clients::reset_title(p.pid, "Roblox · ", "Roblox");
             }
             ClientInfo {
                 pid: p.pid,
@@ -1633,6 +1672,8 @@ fn main() {
             overlay: Mutex::new((vec![], "#e5484d".into())),
             hotkeys: Mutex::new(desk::Hotkeys::default()),
             quitting: std::sync::atomic::AtomicBool::new(false),
+            close_asked: std::sync::atomic::AtomicU64::new(0),
+            close_seen: std::sync::atomic::AtomicU64::new(0),
         })
         // Opening Irish again (Start menu, shortcut) shows the running copy.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| desk::show_main(app)))
@@ -1647,6 +1688,18 @@ fn main() {
                 if window.label() == "main" && !state.quitting.load(std::sync::atomic::Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = app.emit_to("main", "close-requested", ());
+                    // The UI answers with close_seen. If it's frozen and doesn't
+                    // within 4 s, the close button still has to work: quit.
+                    let ticket = state.close_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(4));
+                        let state = app.state::<AppState>();
+                        if state.close_seen.load(std::sync::atomic::Ordering::SeqCst) < ticket {
+                            state.quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+                            app.exit(0);
+                        }
+                    });
                 }
             }
         })
@@ -1702,6 +1755,7 @@ fn main() {
             status,
             set_tray_presets,
             hide_to_tray,
+            close_seen,
             quit_app,
             autostart,
             set_autostart,

@@ -132,13 +132,15 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 export const api = {
   status: () => invoke<Status>("status"),
   multiInfo: () => invoke<MultiInfo>("multi_info"),
-  exportAccounts: (ids: string[], password: string) =>
-    invoke<{ path: string; exported: number; skipped: [string, string][] }>("export_accounts", { ids, password }),
+  /** `stamp`: local date and time for the file name, "2026-12-21 1430". */
+  exportAccounts: (ids: string[], password: string, stamp: string) =>
+    invoke<{ path: string; exported: number; skipped: [string, string][] }>("export_accounts", { ids, password, stamp }),
   revealExport: (path: string) => invoke<void>("reveal_export", { path }),
   peekAccountsFile: (content: string) => invoke<number>("peek_accounts_file", { content }),
   importAccounts: (content: string, password: string) =>
     invoke<{ added: Account[]; skipped: [string, string][] }>("import_accounts", { content, password }),
   hideToTray: () => invoke<void>("hide_to_tray"),
+  closeSeen: () => invoke<void>("close_seen"),
   quitApp: () => invoke<void>("quit_app"),
   setTrayPresets: (presets: { id: string; name: string }[]) => invoke<void>("set_tray_presets", { presets }),
   autostart: () => invoke<boolean>("autostart"),

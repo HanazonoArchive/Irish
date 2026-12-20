@@ -229,15 +229,18 @@ $wv2Block = if ($IncludeWebView2) {
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
-    <InstallExecuteSequence>
-      <Custom Action="InstallWebView2" Before="InstallFinalize">
-        NOT Installed AND NOT WVRT_HKLM32 AND NOT WVRT_HKLM64 AND NOT WVRT_HKCU
-      </Custom>
-    </InstallExecuteSequence>
 "@
 } else {
     "    <!-- WebView2 bootstrapper skipped via -SkipWebView2 -->"
 }
+# One InstallExecuteSequence in the template holds every custom action.
+$wv2Sequence = if ($IncludeWebView2) {
+@"
+      <Custom Action="InstallWebView2" Before="InstallFinalize">
+        NOT Installed AND NOT WVRT_HKLM32 AND NOT WVRT_HKLM64 AND NOT WVRT_HKCU
+      </Custom>
+"@
+} else { "" }
 
 $wxsTemplate = Get-Content (Join-Path $Root "tools\wix\irish.wxs.template") -Raw
 $wxsContent = $wxsTemplate.
@@ -248,7 +251,8 @@ $wxsContent = $wxsTemplate.
     Replace("{{UPGRADE_CODE}}", "A7E3F1D8-4C92-4B6F-9E1A-8D2C5F4B7A30").
     Replace("{{DESCRIPTION}}", "Roblox account and server hub for Windows").
     Replace("{{REPO_URL}}", "https://github.com/HanazonoArchive/Irish").
-    Replace("{{WEBVIEW2_BLOCK}}", $wv2Block)
+    Replace("{{WEBVIEW2_BLOCK}}", $wv2Block).
+    Replace("{{WEBVIEW2_SEQUENCE}}", $wv2Sequence)
 
 $WxsFile = Join-Path $Stage "irish.wxs"
 [System.IO.File]::WriteAllText($WxsFile, $wxsContent, (New-Object System.Text.UTF8Encoding $false))

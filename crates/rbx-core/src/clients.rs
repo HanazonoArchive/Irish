@@ -66,7 +66,7 @@ pub enum WindowState {
 }
 
 pub use imp::{
-    foreground_pid,
+    foreground_pid, reset_title,
     close, focus, hwnd_of, minimize, park_x, place, set_title, thumb_register, thumb_unregister, thumb_update,
     window_rect, window_state, work_area,
 };
@@ -204,6 +204,23 @@ mod imp {
         Ok(())
     }
 
+    /// If the window's title starts with `prefix` (Irish named it), set it
+    /// to `title`. Other titles are left alone.
+    pub fn reset_title(pid: u32, prefix: &str, title: &str) -> Result<(), String> {
+        let h = find(pid).ok_or("no window")?;
+        unsafe {
+            let len = GetWindowTextLengthW(h).max(0) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            if !String::from_utf16_lossy(&buf[..got]).starts_with(prefix) {
+                return Ok(());
+            }
+            let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+            SetWindowTextW(h, wide.as_ptr());
+        }
+        Ok(())
+    }
+
     pub fn place(pid: u32, r: Rect) -> Result<(), String> {
         let h = find(pid).ok_or("That client has no window yet")?;
         unsafe {
@@ -297,6 +314,9 @@ mod imp {
         Err(NO.into())
     }
     pub fn set_title(_: u32, _: &str) -> Result<(), String> {
+        Err(NO.into())
+    }
+    pub fn reset_title(_: u32, _: &str, _: &str) -> Result<(), String> {
         Err(NO.into())
     }
     pub fn place(_: u32, _: Rect) -> Result<(), String> {
