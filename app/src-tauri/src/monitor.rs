@@ -164,6 +164,8 @@ pub struct ClientEvent {
 /// A log attached this long without a single line Irish knows is suspect:
 /// if another log fits the client, switch to it.
 const LOG_RECHECK: Duration = Duration::from_secs(120);
+/// After Windows refuses to end a client, wait this long before trying again.
+const KILL_RETRY: Duration = Duration::from_secs(300);
 
 struct Watched {
     tail: Option<Tail>,
@@ -489,7 +491,14 @@ fn run(monitor: Arc<Mutex<Monitor>>, emit: impl Fn(ClientEvent), kill: impl Fn(u
         for (pid, why, kind) in to_kill {
             let action = match kill(pid) {
                 Ok(()) => format!("ended: {why}"),
-                Err(e) => format!("couldn't end it: {e}"),
+                Err(e) => {
+                    // Don't try again every second (one notice per try):
+                    // the idle check waits 5 minutes before asking again.
+                    if let Some(w) = monitor.lock().unwrap().watched.get_mut(&pid) {
+                        w.spare_until = Some(Instant::now() + KILL_RETRY);
+                    }
+                    format!("couldn't end it: {e}. Irish tries again in 5 min")
+                }
             };
             emit(ClientEvent { pid, kind, code: None, message: None, action });
         }

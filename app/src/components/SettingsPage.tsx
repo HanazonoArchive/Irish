@@ -215,7 +215,7 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
         <Group title="Client watchdog">
           <Toggle
             label="End clients left idle"
-            hint={`Roblox kicks players after 20 minutes without keyboard or mouse input and leaves the client on the error screen. With this on, Irish ends a client with no input for ${s.idleMinutes} + ${s.idleBuffer} min.`}
+            hint={`Roblox kicks players after 20 minutes without keyboard or mouse input and leaves the client on the error screen. With this on, Irish ends a client with no input for ${s.idleMinutes} + ${s.idleBuffer} min. Windows doesn't tell Irish about game controllers, so playing only with a controller counts as idle: leave this off then.`}
             value={s.idleEnd}
             onChange={(v) => set("idleEnd", v)}
           />

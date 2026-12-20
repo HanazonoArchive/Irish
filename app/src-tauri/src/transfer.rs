@@ -28,6 +28,10 @@ pub const EXTENSION: &str = "irish";
 const M_KIB: u32 = 19 * 1024;
 const T: u32 = 2;
 const P: u32 = 1;
+/// The most memory an import may ask Argon2 for (256 MiB).
+const MAX_M_KIB: u32 = 256 * 1024;
+/// Bigger files aren't Irish exports.
+pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +122,9 @@ pub fn peek(file: &str) -> Result<usize, String> {
 }
 
 fn envelope(file: &str) -> Result<Envelope, String> {
+    if file.len() > MAX_FILE_BYTES {
+        return Err("This isn't an Irish accounts file (it's too big).".into());
+    }
     let env: Envelope = serde_json::from_str(file).map_err(|_| "This isn't an Irish accounts file.".to_string())?;
     if env.format != FORMAT {
         return Err("This isn't an Irish accounts file.".into());
@@ -125,7 +132,9 @@ fn envelope(file: &str) -> Result<Envelope, String> {
     if env.version != 1 {
         return Err("This file was made by a newer Irish. Update Irish to import it.".into());
     }
-    if env.kdf.name != "argon2id" || env.kdf.m > 1024 * 1024 || env.kdf.t > 20 || env.kdf.p > 16 {
+    // Irish writes 19 MiB / 2 passes. Allow some headroom, but not enough
+    // for a crafted file to tie up gigabytes of memory or minutes of CPU.
+    if env.kdf.name != "argon2id" || env.kdf.m > MAX_M_KIB || env.kdf.t > 10 || env.kdf.p > 4 {
         return Err("This file's settings aren't supported.".into());
     }
     Ok(env)
@@ -148,18 +157,32 @@ pub fn open(file: &str, password: &str) -> Result<Payload, String> {
     serde_json::from_slice(&plain).map_err(|_| bad())
 }
 
-/// File name for an export made now, like `Irish accounts 2026-12-21 1430.irish`.
-pub fn file_name(now: std::time::SystemTime) -> String {
-    let secs = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let t = cookie::time::OffsetDateTime::from_unix_timestamp(secs).unwrap_or(cookie::time::OffsetDateTime::UNIX_EPOCH);
-    format!(
-        "Irish accounts {:04}-{:02}-{:02} {:02}{:02}.{EXTENSION}",
-        t.year(),
-        t.month() as u8,
-        t.day(),
-        t.hour(),
-        t.minute()
-    )
+/// File name for an export, like `Irish accounts 2026-12-21 1430.irish`.
+/// `stamp` is the PC's local date and time as the UI sends it
+/// ("2026-12-21 1430"); anything else falls back to UTC from `now`.
+/// `n` > 1 adds " (n)" so a second export in the same minute doesn't
+/// overwrite the first.
+pub fn file_name(stamp: Option<&str>, now: std::time::SystemTime, n: u32) -> String {
+    let ok = |s: &str| {
+        s.len() == 15 && s.chars().enumerate().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            10 => c == ' ',
+            _ => c.is_ascii_digit(),
+        })
+    };
+    let stamp = match stamp.filter(|s| ok(s)) {
+        Some(s) => s.to_string(),
+        None => {
+            let secs = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+            let t = cookie::time::OffsetDateTime::from_unix_timestamp(secs).unwrap_or(cookie::time::OffsetDateTime::UNIX_EPOCH);
+            format!("{:04}-{:02}-{:02} {:02}{:02}", t.year(), t.month() as u8, t.day(), t.hour(), t.minute())
+        }
+    };
+    if n > 1 {
+        format!("Irish accounts {stamp} ({n}).{EXTENSION}")
+    } else {
+        format!("Irish accounts {stamp}.{EXTENSION}")
+    }
 }
 
 #[cfg(test)]
@@ -218,7 +241,20 @@ mod tests {
     #[test]
     fn names_files_by_date() {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_766_300_000);
-        assert!(file_name(t).starts_with("Irish accounts 2025-12-21"));
-        assert!(file_name(t).ends_with(".irish"));
+        assert!(file_name(None, t, 1).starts_with("Irish accounts 2025-12-21"));
+        assert!(file_name(None, t, 1).ends_with(".irish"));
+        // The local time from the UI wins; a bad one falls back.
+        assert_eq!(file_name(Some("2026-12-21 0210"), t, 1), "Irish accounts 2026-12-21 0210.irish");
+        assert_eq!(file_name(Some("2026-12-21 0210"), t, 2), "Irish accounts 2026-12-21 0210 (2).irish");
+        assert!(file_name(Some("../../evil"), t, 1).starts_with("Irish accounts 2025-12-21"));
+    }
+
+    #[test]
+    fn refuses_files_that_ask_for_too_much() {
+        let f = seal(&sample(), "correct horse").unwrap();
+        let mut env: serde_json::Value = serde_json::from_str(&f).unwrap();
+        env["kdf"]["m"] = (1024 * 1024).into();
+        assert!(peek(&env.to_string()).unwrap_err().contains("settings"));
+        assert!(peek(&" ".repeat(MAX_FILE_BYTES + 1)).is_err());
     }
 }

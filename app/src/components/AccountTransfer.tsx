@@ -35,7 +35,10 @@ export function AccountTransfer({ accounts, onImported, log }: Props) {
     setBusy("export");
     setResult(null);
     try {
-      const r = await api.exportAccounts([...picked], pw);
+      const d = new Date();
+      const two = (n: number) => String(n).padStart(2, "0");
+      const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}`;
+      const r = await api.exportAccounts([...picked], pw, stamp);
       setResult({ text: `Exported ${r.exported} account${r.exported === 1 ? "" : "s"} to`, path: r.path, notes: r.skipped });
       log(`Exported ${r.exported} account${r.exported === 1 ? "" : "s"}`, "ok");
       setPw("");
@@ -51,6 +54,11 @@ export function AccountTransfer({ accounts, onImported, log }: Props) {
     setResult(null);
     setFile(null);
     if (!f) return;
+    // Exports are a few KB: anything big is another kind of file.
+    if (f.size > 5 * 1024 * 1024) {
+      setResult({ text: "This isn't an Irish accounts file (it's too big).", error: true });
+      return;
+    }
     try {
       const content = await f.text();
       const count = await api.peekAccountsFile(content);

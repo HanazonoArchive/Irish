@@ -425,6 +425,16 @@ export default function App() {
     try {
       await api.removeAccount(id);
       log(`Removed ${name ?? "account"}`);
+      // Nothing else should keep pointing at it.
+      setPresets((list) => list.map((p) => (p.accountIds.includes(id) ? { ...p, accountIds: p.accountIds.filter((x) => x !== id) } : p)));
+      const drop = <T,>(m: Record<string, T>) => {
+        if (!(id in m)) return m;
+        const n = { ...m };
+        delete n[id];
+        return n;
+      };
+      setAccountMeta(drop);
+      setLastServers(drop);
     } catch (e) {
       log(`Remove: ${errorText(e)}`, "error");
     }
@@ -711,6 +721,10 @@ export default function App() {
     () => [...new Set(Object.values(accountMeta).flatMap((m) => m.tags))].sort((a, b) => a.localeCompare(b)),
     [accountMeta],
   );
+  // A group whose tag nobody has any more: back to Selected.
+  useEffect(() => {
+    if (joinMode.startsWith("tag:") && accounts.length && !allTags.includes(joinMode.slice(4))) setJoinMode("primary");
+  }, [joinMode, allTags, accounts.length, setJoinMode]);
   const joinTargets = useMemo(() => {
     const signed = accounts.filter((a) => a.userId);
     // "primary" is the Selected mode: the selected accounts, in pick order.
@@ -788,6 +802,7 @@ export default function App() {
   settingsRef.current = settings;
   useEffect(() => {
     const un = listen("close-requested", () => {
+      void api.closeSeen().catch(() => {});
       const how = settingsRef.current.closeAction;
       if (how === "tray") void api.hideToTray();
       else if (how === "quit") void api.quitApp();
@@ -827,7 +842,8 @@ export default function App() {
   const joinTogether = async (label: string, place: number, gameName: string, ids: string[], gapSecs: number, jobId?: string | null) => {
     if (joining) return log("Another join is still running", "error");
     const targets = ids.filter((id) => byId.get(id)?.userId);
-    const missing = ids.length - targets.length;
+    const removed = ids.filter((id) => !byId.has(id)).length;
+    const missing = ids.length - targets.length - removed;
     if (!targets.length) return log(`${label}: none of these accounts is signed in`, "error");
     let job = jobId ?? null;
     try {
@@ -838,7 +854,7 @@ export default function App() {
       log(
         `${label}: ${targets.length} account${targets.length === 1 ? "" : "s"} into ${gameName}${
           missing ? ` (${missing} not signed in, skipped)` : ""
-        }`,
+        }${removed ? ` (${removed} removed from Irish, skipped)` : ""}`,
       );
       await joinWith(place, job, targets, gapSecs);
     } catch (e) {

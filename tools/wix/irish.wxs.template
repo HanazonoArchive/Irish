@@ -60,6 +60,23 @@
 
 {{WEBVIEW2_BLOCK}}
 
+    <!-- Start with Windows writes HKCU\...\Run\Irish (Irish's Settings).
+         Remove it on uninstall (not on upgrade), as the user who uninstalls. -->
+    <SetProperty Id="RemoveAutostart"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Irish /f"
+                 Sequence="execute"
+                 Before="RemoveAutostart" />
+    <CustomAction Id="RemoveAutostart"
+                  BinaryKey="WixCA"
+                  DllEntry="WixQuietExec64"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAutostart" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+{{WEBVIEW2_SEQUENCE}}
+    </InstallExecuteSequence>
+
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="{{PRODUCT_NAME}}" />
