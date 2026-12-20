@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { accountName, api, type Account, type ClientInfo, type ClientWatch } from "../lib/api";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { GridIcon, MonitorIcon } from "./icons";
+import { GridIcon, MonitorIcon, XIcon } from "./icons";
 import { Avatar } from "./Sidebar";
 
 type Action = "focus" | "minimize" | "park" | "unpark" | "kill";
@@ -86,6 +86,7 @@ function uptime(startedAt: number) {
  */
 export function ClientsPage(p: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [confirmKill, setConfirmKill] = useState<number | null>(null);
   const anchor = useRef<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
@@ -209,7 +210,7 @@ export function ClientsPage(p: Props) {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <h1 className="mr-1 text-sm font-semibold">Roblox clients</h1>
         <span className="text-xs text-faint">
-          {p.clients.length} running · click a preview to bring it up, right-click for more
+          {p.clients.length} running · right-click for more, or to act on several
           {selected.size > 1 ? ` · ${selected.size} selected` : ""}
         </span>
         <span className="flex-1" />
@@ -279,6 +280,43 @@ export function ClientsPage(p: Props) {
                         : "Live view"}
                   </div>
 
+                  {/* The everyday actions stay as buttons; more (and several at once) on right-click. */}
+                  <div className="grid grid-cols-3 gap-2 p-2">
+                    <button
+                      className="btn btn-primary h-7 whitespace-nowrap py-0 text-xs"
+                      disabled={c.window === "none"}
+                      onClick={() => p.onAction(c.pid, "focus")}
+                    >
+                      <MonitorIcon width={12} height={12} /> Bring up
+                    </button>
+                    <button
+                      className="btn h-7 whitespace-nowrap py-0 text-xs"
+                      disabled={c.window === "none"}
+                      onClick={() => p.onAction(c.pid, c.parked ? "unpark" : "park")}
+                    >
+                      {c.parked ? "Bring back" : "Park"}
+                    </button>
+                    {confirmKill === c.pid ? (
+                      <button
+                        className="btn h-7 whitespace-nowrap border-bad/60 bg-bad/10 py-0 text-xs text-bad"
+                        onClick={() => {
+                          p.onAction(c.pid, "kill");
+                          setConfirmKill(null);
+                        }}
+                        onMouseLeave={() => setConfirmKill(null)}
+                      >
+                        End it?
+                      </button>
+                    ) : (
+                      <button
+                        className="btn h-7 whitespace-nowrap py-0 text-xs hover:text-bad"
+                        title="End this Roblox process (click twice)"
+                        onClick={() => setConfirmKill(c.pid)}
+                      >
+                        <XIcon width={12} height={12} /> End process
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -286,7 +324,7 @@ export function ClientsPage(p: Props) {
         )}
         <p className="mt-4 text-xs text-faint">
           Previews are drawn by Windows from the real windows, like the taskbar's hover previews. Parked windows are moved
-          just off-screen so they keep running and updating here. End process (right-click) closes the client immediately,
+          just off-screen so they keep running and updating here. End process closes the client immediately,
           like Task Manager.
         </p>
         {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
