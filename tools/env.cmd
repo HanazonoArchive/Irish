@@ -41,7 +41,7 @@ set "npm_config_cache=%IRISH_TC%\npm-cache"
 set "IRISH_CARGO=%CARGO_HOME%\bin\cargo.exe"
 set "PATH=%CARGO_HOME%\bin;%IRISH_TC%\mingw64\bin;%IRISH_TC%\node;%PATH%"
 rem Only Irish's own Windows manifest gets linked (see tools\fix-manifest.ps1).
-if exist "%IRISH_TC%\mingw64\bin\gcc.exe" if not exist "%IRISH_TC%\mingw64\.irish-no-default-manifest" (
+if exist "%IRISH_TC%\mingw64\bin\gcc.exe" if not exist "%IRISH_TC%\mingw64\.irish-specs" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fix-manifest.ps1" || exit /b 1
 )
 
