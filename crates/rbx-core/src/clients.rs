@@ -66,6 +66,7 @@ pub enum WindowState {
 }
 
 pub use imp::{
+    foreground_pid,
     close, focus, hwnd_of, minimize, park_x, place, set_title, thumb_register, thumb_unregister, thumb_update,
     window_rect, window_state, work_area,
 };
@@ -108,7 +109,7 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetSystemMetrics, GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
         SetWindowTextW, ShowWindow, SystemParametersInfoW, GW_OWNER, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
     };
@@ -116,6 +117,19 @@ mod imp {
     struct Search {
         pid: u32,
         found: HWND,
+    }
+
+    /// The process that owns the window in front, if any.
+    pub fn foreground_pid() -> Option<u32> {
+        unsafe {
+            let w = GetForegroundWindow();
+            if w.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, &mut pid);
+            (pid != 0).then_some(pid)
+        }
     }
 
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -267,6 +281,9 @@ mod imp {
 mod imp {
     use super::{Rect, WindowState};
     const NO: &str = "window control only works on Windows";
+    pub fn foreground_pid() -> Option<u32> {
+        None
+    }
     pub fn window_state(_: u32) -> WindowState {
         WindowState::None
     }

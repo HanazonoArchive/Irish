@@ -86,7 +86,11 @@
                   Description="{{DESCRIPTION}}"
                   Target="[INSTALLFOLDER]Irish.exe"
                   WorkingDirectory="INSTALLFOLDER"
-                  Icon="IrishIcon.ico" />
+                  Icon="IrishIcon.ico">
+          <!-- Windows shows notifications only for apps with a Start menu
+               shortcut carrying their app id (Tauri uses the identifier). -->
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="{{IDENTIFIER}}" />
+        </Shortcut>
         <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
         <RegistryValue Root="HKCU"
                        Key="Software\HanazonoArchive\Irish"

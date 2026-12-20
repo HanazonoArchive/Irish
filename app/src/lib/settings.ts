@@ -37,6 +37,9 @@ export type Settings = {
   onKick: ClientAction;
   onLost: ClientAction;
   endDelay: number; // seconds after a disconnect before ending the client
+  closeToTray: boolean; // closing the window keeps Irish in the tray
+  notify: "background" | "always" | "off"; // Windows notifications for kicks/disconnects
+  hotkeys: { enabled: boolean; next: string; primary: string; park: string; show: string };
 };
 
 /** What to do when a client is idle-kicked, kicked or disconnected. */
@@ -65,6 +68,9 @@ export const DEFAULT_SETTINGS: Settings = {
   onKick: "notify",
   onLost: "notify",
   endDelay: 5,
+  closeToTray: true,
+  notify: "background",
+  hotkeys: { enabled: false, next: "Ctrl+Alt+KeyN", primary: "Ctrl+Alt+KeyP", park: "Ctrl+Alt+KeyH", show: "Ctrl+Alt+KeyI" },
 };
 
 /** The part of the settings the Rust side uses (see monitor.rs Prefs). */
@@ -79,6 +85,8 @@ export function backendPrefs(s: Settings) {
     onKick: s.onKick,
     onLost: s.onLost,
     endDelay: s.endDelay,
+    closeToTray: s.closeToTray,
+    notify: s.notify,
   };
 }
 

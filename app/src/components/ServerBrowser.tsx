@@ -66,6 +66,10 @@ type Props = {
 
   joinMode: JoinMode;
   setJoinMode: (m: JoinMode) => void;
+  /** Account tags in use, each a group to join with. */
+  tags: string[];
+  /** Save this game + the accounts that would join + the gap as a preset. */
+  onSavePreset: (name: string) => void;
   gap: number;
   setGap: (n: number) => void;
   canJoin: boolean;
@@ -245,17 +249,36 @@ export function ServerBrowser(p: Props) {
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <Segmented
-            value={p.joinMode}
-            onChange={p.setJoinMode}
+            value={p.joinMode.startsWith("tag:") ? "group" : p.joinMode}
+            onChange={(v) => p.setJoinMode(v === "group" ? (`tag:${p.tags[0] ?? ""}` as JoinMode) : (v as JoinMode))}
             options={[
               ["primary", "Primary"],
               ["all", "All accounts"],
+              ...(p.tags.length ? [["group", "Group"] as [string, string]] : []),
             ]}
           />
+          {p.joinMode.startsWith("tag:") && (
+            <select
+              className="input py-0.5 text-xs"
+              value={p.joinMode.slice(4)}
+              onChange={(e) => p.setJoinMode(`tag:${e.target.value}` as JoinMode)}
+            >
+              {p.tags.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          )}
           <span className={`max-w-44 truncate ${p.canJoin ? "text-ink" : "text-bad"}`} title={p.joinLabel}>
             {p.joinLabel}
           </span>
-          {p.joinMode === "all" && (
+          <PresetSaver
+            disabled={!p.loadedPlace || !p.canJoin}
+            suggestion={p.game?.name ?? ""}
+            onSave={p.onSavePreset}
+          />
+          {p.joinMode !== "primary" && (
             <label className="flex items-center gap-1">
               gap
               <input
@@ -581,6 +604,52 @@ function StatusText({ status }: { status?: LiveStatus }) {
   return (
     <span className={`${cls} text-warn`} title="Not in the first 200 servers. It may still be running.">
       Not found yet
+    </span>
+  );
+}
+
+/** "Save as preset": a name box opens in place, Enter saves. */
+function PresetSaver({ disabled, suggestion, onSave }: { disabled: boolean; suggestion: string; onSave: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  if (!open) {
+    return (
+      <button
+        className="btn py-0.5 text-xs"
+        disabled={disabled}
+        title="Save this game with these accounts and gap, to start it again in one click (sidebar or tray)"
+        onClick={() => {
+          setName(suggestion);
+          setOpen(true);
+        }}
+      >
+        Save as preset
+      </button>
+    );
+  }
+  const save = () => {
+    onSave(name);
+    setOpen(false);
+  };
+  return (
+    <span className="flex items-center gap-1">
+      <input
+        autoFocus
+        className="input w-40 py-0.5 text-xs"
+        placeholder="Preset name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") setOpen(false);
+        }}
+      />
+      <button className="btn btn-primary py-0.5 text-xs" onClick={save}>
+        Save
+      </button>
+      <button className="btn btn-ghost py-0.5 text-xs" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
     </span>
   );
 }

@@ -138,6 +138,11 @@ export const api = {
   peekAccountsFile: (content: string) => invoke<number>("peek_accounts_file", { content }),
   importAccounts: (content: string, password: string) =>
     invoke<{ added: Account[]; skipped: [string, string][] }>("import_accounts", { content, password }),
+  setTrayPresets: (presets: { id: string; name: string }[]) => invoke<void>("set_tray_presets", { presets }),
+  autostart: () => invoke<boolean>("autostart"),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
+  setHotkeys: (keys: { enabled: boolean; next: string; primary: string; park: string; show: string; primaryAccount: string | null }) =>
+    invoke<[string, string][]>("set_hotkeys", { keys }),
   syncOverlay: (saved: number[], accent: string) => invoke<void>("sync_overlay", { saved, accent }),
   accountUrl: (id: string) => invoke<string | null>("account_url", { id }),
   accountNav: (id: string, action: "back" | "forward" | "reload" | "home") => invoke<void>("account_nav", { id, action }),

@@ -45,6 +45,10 @@ pub struct Prefs {
     pub on_lost: Action,
     /// Seconds between seeing a disconnect and ending the process.
     pub end_delay: u32,
+    /// Closing the window hides Irish in the tray instead of quitting.
+    pub close_to_tray: bool,
+    /// When to show Windows notifications for kicks and disconnects.
+    pub notify: crate::desk::NotifyMode,
 }
 
 impl Default for Prefs {
@@ -59,6 +63,8 @@ impl Default for Prefs {
             on_kick: Action::Notify,
             on_lost: Action::Notify,
             end_delay: 5,
+            close_to_tray: true,
+            notify: crate::desk::NotifyMode::Background,
         }
     }
 }

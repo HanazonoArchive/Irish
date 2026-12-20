@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Account } from "../lib/api";
+import { api, errorText, type Account } from "../lib/api";
 import { Logo } from "./icons";
 import { AccountTransfer } from "./AccountTransfer";
 import { MultiInstance } from "./MultiInstance";
@@ -28,6 +28,10 @@ const ACTIONS: { id: ClientAction; name: string }[] = [
 export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings({ ...s, [k]: v });
   const [autoPages, setAutoPages] = useState<{ auto: number; ram: number } | null>(null);
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.autostart().then(setAutostart).catch(() => setAutostart(false));
+  }, []);
   useEffect(() => {
     api
       .analytics(Date.now())
@@ -141,6 +145,66 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             value={s.showPromptTab}
             onChange={(v) => set("showPromptTab", v)}
           />
+        </Group>
+
+        <Group title="Background & notifications">
+          <Toggle
+            label="Closing the window keeps Irish in the tray"
+            hint="Irish keeps watching your clients from the tray icon. Right-click the tray icon to start a preset, park windows or quit."
+            value={s.closeToTray}
+            onChange={(v) => set("closeToTray", v)}
+          />
+          <Toggle
+            label="Start with Windows"
+            hint="Starts in the tray when you sign in to Windows (this Windows user only). Best used with the installed Irish."
+            value={autostart ?? false}
+            onChange={(v) => {
+              api
+                .setAutostart(v)
+                .then(() => setAutostart(v))
+                .catch((e) => p.log(`Start with Windows: ${errorText(e)}`, "error"));
+            }}
+          />
+          <Row label="Windows notifications" hint="for kicks, lost connections and ended clients">
+            <select className="input py-1 text-xs" value={s.notify} onChange={(e) => set("notify", e.target.value as Settings["notify"])}>
+              <option value="background">When Irish isn't in front</option>
+              <option value="always">Always</option>
+              <option value="off">Off</option>
+            </select>
+          </Row>
+          <p className="text-xs text-faint">
+            Notifications from the installed Irish show with its name and icon. When run from the project folder, Windows may
+            show them under PowerShell.
+          </p>
+        </Group>
+
+        <Group title="Hotkeys">
+          <Toggle
+            label="Global hotkeys"
+            hint="Work everywhere, also while you're in a Roblox window."
+            value={s.hotkeys.enabled}
+            onChange={(v) => set("hotkeys", { ...s.hotkeys, enabled: v })}
+          />
+          {(
+            [
+              ["next", "Next Roblox window"],
+              ["primary", "Primary account's window"],
+              ["park", "Park all / bring all back"],
+              ["show", "Show or hide Irish"],
+            ] as const
+          ).map(([k, label]) => (
+            <Row key={k} label={label}>
+              <HotkeyInput
+                value={s.hotkeys[k]}
+                disabled={!s.hotkeys.enabled}
+                onChange={(v) => set("hotkeys", { ...s.hotkeys, [k]: v })}
+              />
+            </Row>
+          ))}
+          <p className="text-xs text-faint">
+            Click a box and press the keys you want, with Ctrl, Alt or Shift. Backspace clears it. If another program already
+            uses a combination, the Activity log says so.
+          </p>
         </Group>
 
         <Group title="Client watchdog">
@@ -468,5 +532,42 @@ function ActionPick({ value, onChange }: { value: ClientAction; onChange: (v: Cl
         </button>
       ))}
     </div>
+  );
+}
+
+const MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta", "OS"]);
+
+/** "Ctrl+Alt+KeyN" → "Ctrl + Alt + N" */
+function pretty(key: string) {
+  return key
+    .split("+")
+    .map((k) => k.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Arrow/, ""))
+    .join(" + ");
+}
+
+/** Press a key combination to set it (stored the way Rust's parser reads it). */
+function HotkeyInput({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (v: string) => void }) {
+  const [recording, setRecording] = useState(false);
+  return (
+    <button
+      className={`input w-48 py-1 text-left font-mono text-xs ${recording ? "border-iris text-iris" : ""}`}
+      disabled={disabled}
+      onFocus={() => setRecording(true)}
+      onBlur={() => setRecording(false)}
+      onKeyDown={(e) => {
+        e.preventDefault();
+        if (e.key === "Escape") return (e.currentTarget as HTMLButtonElement).blur();
+        if (e.key === "Backspace" || e.key === "Delete") return onChange("");
+        if (MODIFIERS.has(e.key)) return;
+        const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+        // A bare key would be taken from every program: require a modifier
+        // (function keys F1-F24 may stand alone).
+        if (!mods.length && !/^F\d{1,2}$/.test(e.code)) return;
+        onChange([...mods, e.code].join("+"));
+        (e.currentTarget as HTMLButtonElement).blur();
+      }}
+    >
+      {recording ? "Press keys…" : value ? pretty(value) : "Not set"}
+    </button>
   );
 }

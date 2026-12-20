@@ -17,6 +17,7 @@
         "minHeight": 600,
         "decorations": false,
         "maximized": true,
+        "visible": false,
         "center": true,
         "shadow": true
       }

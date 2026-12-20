@@ -19,7 +19,10 @@ import { applyTheme, backendPrefs, DEFAULT_SETTINGS, themeAccent, type Settings 
 import { usePersistent } from "./lib/storage";
 import {
   RECENT_LIMIT,
+  type AccountMeta,
   type Filters,
+  type LastServer,
+  type Preset,
   type JoinMode,
   type LiveStatus,
   type LogEntry,
@@ -46,6 +49,9 @@ export default function App() {
   const [saved, setSaved] = usePersistent<WatchEntry[]>("saved", []);
   const [recent, setRecent] = usePersistent<WatchEntry[]>("recent", []);
   const [games, setGames] = usePersistent<SavedGame[]>("games", []);
+  const [accountMeta, setAccountMeta] = usePersistent<Record<string, AccountMeta>>("accountMeta", {});
+  const [presets, setPresets] = usePersistent<Preset[]>("presets", []);
+  const [lastServers, setLastServers] = usePersistent<Record<string, LastServer>>("lastServers", {});
   const [sortMode, setSortMode] = usePersistent<SortMode>("sortMode", "most");
   const [filters, setFilters] = usePersistent<Filters>("filters", { lowPing: false, freeSlots: false, friendsOnly: false });
   const [panelOpen, setPanelOpen] = usePersistent("panelOpen", true);
@@ -675,12 +681,21 @@ export default function App() {
   useEffect(() => setFriends(null), [primary]);
 
   // ---- joining ----
+  // Every tag in use, for "join a group".
+  const allTags = useMemo(
+    () => [...new Set(Object.values(accountMeta).flatMap((m) => m.tags))].sort((a, b) => a.localeCompare(b)),
+    [accountMeta],
+  );
   const joinTargets = useMemo(() => {
     const signed = accounts.filter((a) => a.userId);
     if (joinMode === "primary") return primaryAccount?.userId ? [primaryAccount.id] : [];
-    const rest = signed.filter((a) => a.id !== primary).map((a) => a.id);
-    return primaryAccount?.userId ? [primaryAccount.id, ...rest] : rest;
-  }, [joinMode, primary, primaryAccount, accounts]);
+    const pool = joinMode.startsWith("tag:")
+      ? signed.filter((a) => accountMeta[a.id]?.tags.includes(joinMode.slice(4)))
+      : signed;
+    // Primary first when it's part of the group.
+    const ids = pool.map((a) => a.id);
+    return ids.includes(primary ?? "") ? [primary!, ...ids.filter((id) => id !== primary)] : ids;
+  }, [joinMode, primary, primaryAccount, accounts, accountMeta]);
 
   const joinLabel = !accounts.length
     ? "Add an account first"
@@ -688,7 +703,9 @@ export default function App() {
       ? primaryAccount?.userId
         ? `as ${accountName(primaryAccount)}`
         : "Primary account is not signed in"
-      : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}, primary first`;
+      : `${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}${
+          joinMode.startsWith("tag:") ? ` tagged ${joinMode.slice(4)}` : ", primary first"
+        }`;
 
   // A failed join usually means the account's roblox.com page needs
   // attention (signed out, verification): show that tab.
@@ -699,29 +716,126 @@ export default function App() {
     setActiveTab(id);
   };
 
-  const join = async (place: number, jobId: string) => {
-    if (joining || !joinTargets.length) return;
+  const join = (place: number, jobId: string) => joinWith(place, jobId, joinTargets, gap);
+  const joinWith = async (place: number, jobId: string, targets: string[], gapSecs: number) => {
+    if (joining || !targets.length) return;
     setJoining(true);
     setRecent((r) => [{ placeId: place, jobId, at: Date.now() }, ...r.filter((x) => x.jobId !== jobId)].slice(0, RECENT_LIMIT));
     setStatuses((s) => (s[jobId] ? s : { ...s, [jobId]: { id: jobId, status: "checking" } }));
     try {
-      for (let i = 0; i < joinTargets.length; i++) {
-        const id = joinTargets[i];
+      for (let i = 0; i < targets.length; i++) {
+        const id = targets[i];
         try {
           // Resolves once Roblox was started with this account's login.
           await api.join(id, place, jobId);
           log(`joined ${jobId.slice(0, 8)}…`, "info", id);
+          setLastServers((m) => ({ ...m, [id]: { placeId: place, jobId, at: Date.now() } }));
           if (settings.openTabOnJoin) setTabs((t) => (t.includes(id) ? t : [...t, id]));
         } catch (e) {
           log(`Couldn't join: ${errorText(e)}`, "error", id);
           showTabAfterFailure(id);
         }
-        if (i < joinTargets.length - 1 && gap > 0) await sleep(gap * 1000);
+        if (i < targets.length - 1 && gapSecs > 0) await sleep(gapSecs * 1000);
       }
     } finally {
       setJoining(false);
     }
   };
+
+  // ---- launch presets ----
+  /** A public server with room for `n` more players: the fullest such one. */
+  const pickServer = async (place: number, n: number): Promise<string | null> => {
+    const page = await api.listServers(place, null, false, viaRef.current);
+    const open = page.data.filter((x) => x.maxPlayers - x.playing >= 1);
+    const fits = open.filter((x) => x.maxPlayers - x.playing >= n).sort((a, b) => b.playing - a.playing);
+    const best = fits[0] ?? open.sort((a, b) => b.maxPlayers - b.playing - (a.maxPlayers - a.playing))[0];
+    return best?.id ?? null;
+  };
+
+  const runPreset = async (presetId: string) => {
+    const p = presets.find((x) => x.id === presetId);
+    if (!p) return log("That preset no longer exists", "error");
+    if (joining) return log("Another join is still running", "error");
+    const targets = p.accountIds.filter((id) => byId.get(id)?.userId);
+    const missing = p.accountIds.length - targets.length;
+    if (!targets.length) return log(`Preset ${p.name}: none of its accounts is signed in`, "error");
+    let job = p.jobId ?? null;
+    try {
+      if (!job) {
+        job = await pickServer(p.placeId, targets.length);
+        if (!job) return log(`Preset ${p.name}: no public server with room right now`, "error");
+      }
+      log(
+        `Preset ${p.name}: ${targets.length} account${targets.length === 1 ? "" : "s"} into ${p.gameName}${
+          missing ? ` (${missing} not signed in, skipped)` : ""
+        }`,
+      );
+      await joinWith(p.placeId, job, targets, p.gap);
+    } catch (e) {
+      log(`Preset ${p.name}: ${errorText(e)}`, "error");
+    }
+  };
+  const runPresetRef = useRef(runPreset);
+  runPresetRef.current = runPreset;
+
+  const savePreset = (name: string) => {
+    if (!loadedPlace || !joinTargets.length) return;
+    const game = currentGame?.name ?? String(loadedPlace);
+    setPresets((list) => [
+      ...list,
+      {
+        id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        name: name.trim() || `${game} · ${joinTargets.length} account${joinTargets.length === 1 ? "" : "s"}`,
+        placeId: loadedPlace,
+        gameName: game,
+        accountIds: joinTargets,
+        gap,
+        jobId: null,
+      },
+    ]);
+    log(`Saved a launch preset for ${game}`, "ok");
+  };
+
+  // The tray menu lists presets and can start them.
+  const presetKey = presets.map((p) => `${p.id}:${p.name}`).join("|");
+  useEffect(() => {
+    api.setTrayPresets(presets.map((p) => ({ id: p.id, name: p.name }))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetKey]);
+  useEffect(() => {
+    const un = listen<string>("run-preset", ({ payload }) => void runPresetRef.current(payload));
+    return () => void un.then((f) => f());
+  }, []);
+
+  // ---- rejoin where an account last was ----
+  // Clients report the server they're in from their own log (monitor.rs).
+  useEffect(() => {
+    const seen: Record<string, LastServer> = {};
+    for (const c of clients) {
+      const w = c.watch;
+      if (c.accountId && w?.phase === "in-game" && w.placeId && w.jobId) {
+        seen[c.accountId] = { placeId: w.placeId, jobId: w.jobId, at: Date.now() };
+      }
+    }
+    const ids = Object.keys(seen).filter((id) => lastServers[id]?.jobId !== seen[id].jobId);
+    if (ids.length) setLastServers((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, seen[id]])) }));
+  }, [clients, lastServers, setLastServers]);
+
+  const rejoinLast = (id: string) => {
+    const last = lastServers[id];
+    if (!last) return;
+    void joinWith(last.placeId, last.jobId, [id], 0);
+  };
+
+  // ---- global hotkeys (registered by Rust; see desk.rs) ----
+  const hotkeyKey = JSON.stringify([settings.hotkeys, primary]);
+  useEffect(() => {
+    api
+      .setHotkeys({ ...settings.hotkeys, primaryAccount: primary })
+      .then((failed) => failed.forEach(([key, why]) => log(`Hotkey ${key}: ${why}`, "error")))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hotkeyKey]);
 
   // ---- cache: refresh when it expires, load the last game on start ----
   const currentGameRef = useRef(currentGame);
@@ -788,6 +902,16 @@ export default function App() {
           onSelectGame={selectGame}
           onAddGame={addGame}
           onRemoveGame={(id) => setGames((g) => g.filter((x) => x.placeId !== id))}
+          meta={accountMeta}
+          onMeta={(id, m) => setAccountMeta((all) => ({ ...all, [id]: m }))}
+          lastServers={lastServers}
+          gameNames={gameNames}
+          onRejoin={rejoinLast}
+          joining={joining}
+          presets={presets}
+          onRunPreset={(id) => void runPreset(id)}
+          onRemovePreset={(id) => setPresets((l) => l.filter((x) => x.id !== id))}
+          onRenamePreset={(id, name) => setPresets((l) => l.map((x) => (x.id === id ? { ...x, name } : x)))}
         />}
 
         <main className="flex min-h-0 min-w-0 flex-col">
@@ -915,6 +1039,8 @@ export default function App() {
                 onToggleSave={toggleSave}
                 onForgetRecent={(id) => setRecent((r) => r.filter((x) => x.jobId !== id))}
                 joinMode={joinMode}
+                tags={allTags}
+                onSavePreset={savePreset}
                 setJoinMode={setJoinMode}
                 gap={gap}
                 setGap={setGap}

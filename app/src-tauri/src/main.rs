@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod desk;
 mod launcher;
 mod memory;
 mod monitor;
@@ -55,6 +56,10 @@ struct AppState {
     monitor: std::sync::Arc<Mutex<monitor::Monitor>>,
     /// For the game pull tab on account pages: saved place ids, accent colour.
     overlay: Mutex<(Vec<u64>, String)>,
+    /// Global hotkeys as last set from Settings (see desk.rs).
+    hotkeys: Mutex<desk::Hotkeys>,
+    /// Quit was chosen from the tray: let the window close for real.
+    quitting: std::sync::atomic::AtomicBool,
 }
 
 fn touch(app: &AppHandle, id: &str) {
@@ -1032,6 +1037,34 @@ async fn import_accounts(
     Ok(ImportResult { added, skipped })
 }
 
+// ---------------------------------------------------------------- desktop
+
+/// The launch presets to list in the tray menu.
+#[tauri::command]
+async fn set_tray_presets(webview: Webview, app: AppHandle, presets: Vec<desk::PresetItem>) -> Result<(), String> {
+    require_main(&webview)?;
+    desk::set_tray_presets(&app, &presets)
+}
+
+#[tauri::command]
+async fn autostart(webview: Webview) -> Result<bool, String> {
+    require_main(&webview)?;
+    Ok(desk::autostart_enabled())
+}
+
+#[tauri::command]
+async fn set_autostart(webview: Webview, on: bool) -> Result<(), String> {
+    require_main(&webview)?;
+    desk::set_autostart(on)
+}
+
+/// Register the global hotkeys; returns the ones that couldn't be.
+#[tauri::command]
+async fn set_hotkeys(webview: Webview, app: AppHandle, keys: desk::Hotkeys) -> Result<Vec<(String, String)>, String> {
+    require_main(&webview)?;
+    Ok(desk::set_hotkeys(&app, keys))
+}
+
 // ---------------------------------------------------------------- account page
 
 /// Keep the pull tab's "Saved" state and colour in step with Irish.
@@ -1549,17 +1582,65 @@ fn main() {
             parked: Mutex::new(HashMap::new()),
             monitor: std::sync::Arc::new(Mutex::new(monitor::Monitor::default())),
             overlay: Mutex::new((vec![], "#e5484d".into())),
+            hotkeys: Mutex::new(desk::Hotkeys::default()),
+            quitting: std::sync::atomic::AtomicBool::new(false),
+        })
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .on_window_event(|window, event| {
+            // Closing the window keeps Irish running in the tray (Settings).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let state = app.state::<AppState>();
+                let to_tray = state.monitor.lock().unwrap().prefs.close_to_tray;
+                if window.label() == "main" && to_tray && !state.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .setup(|app| {
             migrate_old_profiles(app.handle());
             let root = app.path().app_local_data_dir()?;
             app.manage(Store::new(&root)?);
             start_idle_closer(app.handle().clone());
+            if let Err(e) = desk::create_tray(app.handle()) {
+                eprintln!("tray icon: {e}");
+            }
+            // The window starts hidden (tauri.conf.json); a start from the
+            // Windows startup entry stays in the tray.
+            if std::env::args().any(|a| a == desk::HIDDEN_ARG) {
+                // Make sure it stays hidden even if Windows showed it while maximizing.
+                if let Some(w) = app.get_window("main") {
+                    let _ = w.hide();
+                }
+            } else {
+                desk::show_main(app.handle());
+            }
             let handle = app.handle().clone();
             monitor::start(
                 app.state::<AppState>().monitor.clone(),
                 move |e| {
-                    let owner = handle.state::<AppState>().clients.lock().unwrap().by_pid.get(&e.pid).cloned();
+                    let state = handle.state::<AppState>();
+                    let owner = state.clients.lock().unwrap().by_pid.get(&e.pid).cloned();
+                    let mode = state.monitor.lock().unwrap().prefs.notify;
+                    let who = owner
+                        .as_deref()
+                        .and_then(|id| handle.state::<Store>().get(id))
+                        .and_then(|a| a.display_name.or(a.username))
+                        .unwrap_or_else(|| format!("Client {}", e.pid));
+                    let what = match e.kind {
+                        rbx_core::robloxlog::Disconnect::Idle => "Idle-kicked",
+                        rbx_core::robloxlog::Disconnect::Kicked => "Kicked",
+                        rbx_core::robloxlog::Disconnect::Lost => "Lost connection",
+                        _ => "Disconnected",
+                    };
+                    let mut body = e.message.clone().unwrap_or_default();
+                    if let Some(c) = e.code {
+                        body = if body.is_empty() { format!("Error {c}") } else { format!("{body} (error {c})") };
+                    }
+                    body = if body.is_empty() { format!("Irish: {}", e.action) } else { format!("{body}. Irish: {}", e.action) };
+                    desk::notify(&handle, mode, &format!("{who}: {what}"), &body);
                     let _ = handle.emit_to("main", "client-event", (owner, e));
                 },
                 clients::kill,
@@ -1568,6 +1649,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            set_tray_presets,
+            autostart,
+            set_autostart,
+            set_hotkeys,
             export_accounts,
             reveal_export,
             peek_accounts_file,
@@ -1620,6 +1705,13 @@ mod tests {
         assert_eq!(overlay_action(&u("https://evil.com/__irish/save?place=1")), None);
         assert_eq!(overlay_action(&u("https://www.roblox.com/games/1")), None);
         assert_eq!(overlay_action(&u("https://www.roblox.com/__irish/save?place=0")), None);
+    }
+
+    #[test]
+    fn default_hotkeys_parse() {
+        for k in ["Ctrl+Alt+KeyN", "Ctrl+Alt+KeyP", "Ctrl+Alt+KeyH", "Ctrl+Alt+KeyI", "Ctrl+Shift+Digit1", "F9"] {
+            assert!(k.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok(), "{k}");
+        }
     }
 
     #[test]

@@ -242,6 +242,7 @@ $wv2Block = if ($IncludeWebView2) {
 $wxsTemplate = Get-Content (Join-Path $Root "tools\wix\irish.wxs.template") -Raw
 $wxsContent = $wxsTemplate.
     Replace("{{PRODUCT_NAME}}", $ProductName).
+    Replace("{{IDENTIFIER}}", $TauriConf.identifier).
     Replace("{{VERSION}}", $Version).
     Replace("{{MANUFACTURER}}", "HanazonoArchive").
     Replace("{{UPGRADE_CODE}}", "A7E3F1D8-4C92-4B6F-9E1A-8D2C5F4B7A30").
