@@ -7,6 +7,7 @@ import { ServerDrawer } from "./ServerDrawer";
 import { ServerTile, TILE_HEIGHT } from "./ServerTile";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
+  BookmarkIcon,
   ChevronIcon,
   GamepadIcon,
   PlayIcon,
@@ -16,6 +17,7 @@ import {
   Spinner,
   StarIcon,
   UsersIcon,
+  XIcon,
 } from "./icons";
 
 type Props = {
@@ -421,6 +423,30 @@ export function ServerBrowser(p: Props) {
                       <span className="ml-3 text-faint">place {w.placeId}</span>
                     </span>
                     <StatusText status={st} />
+                    {/* Taking a server off this list is frequent: a button, not just the menu. */}
+                    {w.kind === "saved" ? (
+                      <button
+                        className="icon-btn size-6 text-gold"
+                        title="Unsave"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.onToggleSave(w.placeId, w.jobId);
+                        }}
+                      >
+                        <BookmarkIcon filled width={13} height={13} />
+                      </button>
+                    ) : (
+                      <button
+                        className="icon-btn size-6"
+                        title="Forget"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.onForgetRecent(w.jobId);
+                        }}
+                      >
+                        <XIcon width={13} height={13} />
+                      </button>
+                    )}
                   </li>
                 );
               })}
