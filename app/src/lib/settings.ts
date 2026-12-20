@@ -25,6 +25,7 @@ export type Settings = {
   cacheMinutes: number; // keep server lists this long between loads, 0 = off
   nameWindows: boolean; // title Roblox windows "Roblox · <account>"
   hideTaskbar: boolean; // remove Roblox windows' taskbar buttons
+  serverLimit: number; // most servers loaded per game; 0 = all of them
   showAccountTabs: boolean; // account tabs in the tab bar
   sidebarHidden: boolean; // accounts & games sidebar folded away
   accountZoom: number; // zoom for roblox.com account pages, 0.5 to 1.25
@@ -52,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cacheMinutes: 5,
   nameWindows: true,
   hideTaskbar: false,
+  serverLimit: 2000,
   showAccountTabs: true,
   sidebarHidden: false,
   accountZoom: 0.8,

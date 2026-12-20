@@ -235,6 +235,16 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
         </Group>
 
         <Group title="Servers">
+          <Row label="Servers to load per game" hint="Roblox sends 50 at a time">
+            <select className="input py-1 text-xs" value={s.serverLimit} onChange={(e) => set("serverLimit", Number(e.target.value))}>
+              {[50, 100, 250, 500, 1000, 2000, 5000].map((n) => (
+                <option key={n} value={n}>
+                  {n.toLocaleString()} servers
+                </option>
+              ))}
+              <option value={0}>No limit (all of them)</option>
+            </select>
+          </Row>
           <Row label="Re-check saved and recent servers">
             <select
               className="input py-1 text-xs"
@@ -264,7 +274,7 @@ export function SettingsPage({ settings: s, setSettings, counts, ...p }: Props) 
             Reopening Irish or switching back to a game shows its saved server list until it expires, then reloads it.
           </p>
           <p className="text-xs text-faint">
-            Irish asks Roblox for 50 servers at a time and spaces requests apart, so it never sends a burst of requests.
+            Irish asks Roblox for 50 servers at a time and spaces requests apart, so it never sends a burst of requests. A higher limit or No limit takes longer on big games (about 1.2 s per 50 servers, more if Roblox asks Irish to slow down); the list is usable while the rest loads. Press Refresh after changing it.
           </p>
         </Group>
 

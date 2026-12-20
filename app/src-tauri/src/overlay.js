@@ -1,7 +1,7 @@
 // Irish's game pull tab, injected into every account's roblox.com page.
 //
 // On a game's page (/games/<placeId>/…, or ?placeId=), a small tab sits on
-// the right edge of the page. Pressing it slides a panel out with the game's
+// the right edge of the page, closed. Pressing it slides a panel out with the game's
 // name, its Place ID (press to copy), and buttons to open its servers in
 // Irish or save the game. A press anywhere else, or the arrow, slides it
 // back. On any other page the tab is gone.
@@ -153,9 +153,8 @@
         if (p != null) {
           pidEl.textContent = String(p);
           refreshSave();
+          // Only the tab shows; it opens when you press it.
           setOpen(false);
-          // A new game: slide out once so you notice it, like a notification.
-          requestAnimationFrame(() => requestAnimationFrame(() => setOpen(true)));
         }
       }
     }

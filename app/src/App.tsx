@@ -587,16 +587,17 @@ export default function App() {
 
   // Fetch every remaining page, one request at a time (paced by Irish's
   // Rust side). Waits out a "slow down" and continues. Stops if a new list
-  // is loaded, or after MAX_PAGES so huge games don't mean endless requests.
-  const MAX_PAGES = 40;
+  // is loaded, or at the server limit from Settings (none if set to 0).
   const loadRest = async (gen: number, place: number, start: string, ascending: boolean, first: Server[]) => {
     let next: string | null = start;
     let pages = 1;
+    // Roblox sends 50 servers per page.
+    const maxPages = settings.serverLimit > 0 ? Math.ceil(settings.serverLimit / 50) : Infinity;
     const all: Server[] = [...first];
     const seen = new Set(first.map((x) => x.id));
     setLoadingAll(true);
     try {
-      while (next && pages < MAX_PAGES && gen === listGen.current) {
+      while (next && pages < maxPages && gen === listGen.current) {
         try {
           const page = await api.listServers(place, next, ascending, viaRef.current);
           if (gen !== listGen.current) return;
@@ -623,7 +624,7 @@ export default function App() {
       if (gen === listGen.current) {
         log(
           next
-            ? `Loaded ${all.length} servers for place ${place} (stopped at ${MAX_PAGES} pages)`
+            ? `Loaded ${all.length} servers for place ${place} (stopped at your limit of ${settings.serverLimit}; change it in Settings → Servers)`
             : `Loaded all ${all.length} servers for place ${place}`,
           "ok",
         );
