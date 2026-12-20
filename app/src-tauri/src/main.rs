@@ -95,7 +95,7 @@ fn start_idle_closer(app: AppHandle) {
             let visible = state.view.lock().unwrap().visible.clone();
             let limit = page_limit(&app) as usize;
             let now = std::time::Instant::now();
-            let mut pages: Vec<(std::time::Instant, String, Webview)> = vec![];
+            let mut pages: Vec<(Option<std::time::Instant>, String, Webview)> = vec![];
             for (label, w) in app.webviews() {
                 let Some(id) = label.strip_prefix(ACCOUNT_PREFIX) else { continue };
                 if visible.as_deref() == Some(id) {
@@ -106,14 +106,18 @@ fn start_idle_closer(app: AppHandle) {
                 if store.get(id).is_none() {
                     continue;
                 }
-                let last = state.last_used.lock().unwrap().get(id).copied().unwrap_or(now - memory::IDLE_CLOSE);
+                // No time recorded counts as unused for good. (Never subtract
+                // from an Instant: on Windows it counts from boot and panics
+                // below zero, which used to poison this lock.)
+                let last = state.last_used.lock().unwrap().get(id).copied();
                 pages.push((last, id.to_string(), w));
             }
-            // Newest first; the visible page takes one slot.
+            // Newest first (no time = oldest); the visible page takes one slot.
             pages.sort_by(|a, b| b.0.cmp(&a.0));
             let room = limit.saturating_sub(visible.is_some() as usize);
             for (i, (last, id, w)) in pages.into_iter().enumerate() {
-                if i >= room || now.duration_since(last) > memory::IDLE_CLOSE {
+                let stale = last.map_or(true, |t| now.duration_since(t) > memory::IDLE_CLOSE);
+                if i >= room || stale {
                     let _ = w.close();
                     state.last_used.lock().unwrap().remove(&id);
                 }
@@ -486,8 +490,9 @@ fn launch_uri(app: &AppHandle, id: &str, uri: &str) -> Result<(), String> {
     let result = start_client(route, uri);
     let ok = result.is_ok();
     if ok {
-        state.clients.lock().unwrap().pending.push((id.to_string(), unix_now()));
-        watch_launch(app.clone(), id.to_string(), before);
+        let t = unix_now();
+        state.clients.lock().unwrap().pending.push((id.to_string(), t));
+        watch_launch(app.clone(), id.to_string(), t, before);
     }
     let _ = app.emit_to("main", "launched", (id.to_string(), ok));
     result
@@ -514,29 +519,53 @@ fn multi_log(app: &AppHandle, id: &str, text: String, level: &str) {
     let _ = app.emit_to("main", "multi-log", (id.to_string(), text, level.to_string()));
 }
 
-/// Watch a launch for 40 s. If the new client closes itself before it ever
-/// shows a window while others are running, the lock didn't stop Roblox's
-/// single-instance check: note it, and in Auto move to the next method.
-fn watch_launch(app: AppHandle, id: String, before: Vec<u32>) {
+/// Forget a launch that will never be matched, so it can't claim a client
+/// that a later launch (another account) starts.
+fn drop_pending(app: &AppHandle, id: &str, t: u64) {
+    app.state::<AppState>().clients.lock().unwrap().pending.retain(|(a, x)| !(a == id && *x == t));
+}
+
+/// Watch a launch for 40 s. The first client to start after it (not
+/// claimed by another launch) is this account's once it shows a window.
+/// If the new client closes itself before it ever shows a window while
+/// others are running, the lock didn't stop Roblox's single-instance check:
+/// note it, and in Auto move to the next method.
+fn watch_launch(app: AppHandle, id: String, t: u64, before: Vec<u32>) {
     tauri::async_runtime::spawn(async move {
         // pid → did it ever show a window
         let mut seen: HashMap<u32, bool> = HashMap::new();
         for _ in 0..40 {
             sleep_ms(1000).await;
-            let now: Vec<u32> = clients::list_processes().iter().map(|c| c.pid).collect();
+            let procs = clients::list_processes();
+            let now: Vec<u32> = procs.iter().map(|c| c.pid).collect();
             for &pid in now.iter().filter(|p| !before.contains(p)) {
                 let shown = clients::window_state(pid) != clients::WindowState::None;
                 *seen.entry(pid).or_default() |= shown;
             }
-            // A new client is up with a window: all good.
-            if now.iter().any(|p| seen.get(p) == Some(&true)) {
+            // Ours is the earliest new client nobody has claimed yet; wait
+            // for its window rather than take a later one that's faster.
+            let state = app.state::<AppState>();
+            let mut owners = state.clients.lock().unwrap();
+            let ours = procs
+                .iter()
+                .filter(|p| !before.contains(&p.pid) && !owners.by_pid.contains_key(&p.pid))
+                .min_by_key(|p| (p.started_at, p.pid))
+                .map(|p| p.pid);
+            if let Some(pid) = ours.filter(|p| seen.get(p) == Some(&true)) {
+                owners.by_pid.insert(pid, id.clone());
+                owners.pending.retain(|(a, x)| !(*a == id && *x == t));
+                return;
+            }
+            // list_clients already matched our client to this account.
+            if now.iter().any(|p| seen.get(p) == Some(&true) && owners.by_pid.get(p) == Some(&id)) {
                 return;
             }
         }
         let alive: Vec<u32> = clients::list_processes().iter().map(|c| c.pid).collect();
         if seen.keys().any(|p| alive.contains(p)) {
-            return; // still starting (slow PC or an update)
+            return; // still starting (slow PC or an update); list_clients matches it later
         }
+        drop_pending(&app, &id, t);
         let state = app.state::<AppState>();
         let route = state.multi.lock().unwrap().route;
         if seen.is_empty() {
@@ -801,6 +830,9 @@ async fn remove_account(
     require_main(&webview)?;
     check_id(&id)?;
     close_view(&app, &state, &id);
+    // Marked first: if WebView2 still holds files and the folder can't go
+    // yet, it isn't read back as an account; Irish deletes it next start.
+    store.mark_removed(&id);
     store.forget(&id)?;
     delete_profile(&app, &id).await
 }
@@ -1602,6 +1634,8 @@ fn main() {
             hotkeys: Mutex::new(desk::Hotkeys::default()),
             quitting: std::sync::atomic::AtomicBool::new(false),
         })
+        // Opening Irish again (Start menu, shortcut) shows the running copy.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| desk::show_main(app)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(|window, event| {

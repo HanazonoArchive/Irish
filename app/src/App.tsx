@@ -68,8 +68,18 @@ export default function App() {
 
   // Settings the Rust side needs (zoom, pages kept loaded, client watchdog).
   const prefsKey = JSON.stringify(backendPrefs(settings));
+  const prefsError = useRef<string | null>(null);
   useEffect(() => {
-    api.setPrefs(JSON.parse(prefsKey)).catch(() => {});
+    // Said once per distinct error: the watchdog keeps its old settings until it works.
+    api
+      .setPrefs(JSON.parse(prefsKey))
+      .then(() => (prefsError.current = null))
+      .catch((e) => {
+        const msg = errorText(e);
+        if (prefsError.current !== msg) log(`Settings not applied: ${msg}`, "error");
+        prefsError.current = msg;
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefsKey]);
 
   // ---- session state ----
@@ -741,8 +751,14 @@ export default function App() {
   };
 
   const join = (place: number, jobId: string) => joinWith(place, jobId, joinTargets, gap);
-  const joinWith = async (place: number, jobId: string, targets: string[], gapSecs: number) => {
-    if (joining || !targets.length) return;
+  const joinWith = async (place: number, jobId: string, allTargets: string[], gapSecs: number) => {
+    if (joining || !allTargets.length) return;
+    // A second client for the same account makes Roblox disconnect the
+    // first one (error 273), so accounts already in a game are left alone.
+    const busy = allTargets.filter((id) => clientByAccount[id] != null);
+    for (const id of busy) log("Already has a Roblox client open: not joined. End that client first to move it.", "error", id);
+    const targets = allTargets.filter((id) => clientByAccount[id] == null);
+    if (!targets.length) return;
     setJoining(true);
     setRecent((r) => [{ placeId: place, jobId, at: Date.now() }, ...r.filter((x) => x.jobId !== jobId)].slice(0, RECENT_LIMIT));
     setStatuses((s) => (s[jobId] ? s : { ...s, [jobId]: { id: jobId, status: "checking" } }));

@@ -161,8 +161,20 @@ pub struct ClientEvent {
     pub action: String,
 }
 
+/// A log attached this long without a single line Irish knows is suspect:
+/// if another log fits the client, switch to it.
+const LOG_RECHECK: Duration = Duration::from_secs(120);
+
 struct Watched {
     tail: Option<Tail>,
+    /// When the current log was attached, and whether it has shown anything.
+    attached_at: Option<Instant>,
+    log_events: bool,
+    /// Reading an older log from the start: rebuild the state, but don't
+    /// report what already happened, until it has caught up.
+    quiet: bool,
+    /// Logs tried for this client that turned out not to be its own.
+    rejected: HashSet<std::path::PathBuf>,
     started: SystemTime,
     status: ClientStatus,
     end_at: Option<(Instant, String)>,
@@ -289,6 +301,10 @@ fn run(monitor: Arc<Mutex<Monitor>>, emit: impl Fn(ClientEvent), kill: impl Fn(u
         for &(pid, start, _, _) in &procs {
             m.watched.entry(pid).or_insert_with(|| Watched {
                 tail: None,
+                attached_at: None,
+                log_events: false,
+                quiet: false,
+                rejected: HashSet::new(),
                 started: UNIX_EPOCH + Duration::from_secs(start),
                 status: ClientStatus {
                     phase: Phase::Starting,
@@ -315,8 +331,17 @@ fn run(monitor: Arc<Mutex<Monitor>>, emit: impl Fn(ClientEvent), kill: impl Fn(u
         for (&pid, w) in m.watched.iter_mut() {
             // Log events.
             if let Some(tail) = w.tail.as_mut() {
-                for line in tail.read_lines() {
-                    match robloxlog::parse_line(&line) {
+                let lines = tail.read_lines();
+                let quiet = w.quiet;
+                if lines.is_empty() {
+                    w.quiet = false; // caught up: from now on it's live
+                }
+                for line in lines {
+                    let parsed = robloxlog::parse_line(&line);
+                    if parsed.is_some() {
+                        w.log_events = true;
+                    }
+                    match parsed {
                         Some(LogEvent::Joining { job, place }) => {
                             w.status.phase = Phase::Joining;
                             w.status.place_id = Some(place);
@@ -349,7 +374,9 @@ fn run(monitor: Arc<Mutex<Monitor>>, emit: impl Fn(ClientEvent), kill: impl Fn(u
                             w.status.code = code;
                             w.status.message = message.clone();
                             if let Some(p) = w.status.place_id {
-                                kicks.push((p, kind));
+                                if !quiet {
+                                    kicks.push((p, kind));
+                                }
                             }
                             let act = match kind {
                                 Disconnect::Idle => prefs.on_idle_kick,
@@ -364,7 +391,10 @@ fn run(monitor: Arc<Mutex<Monitor>>, emit: impl Fn(ClientEvent), kill: impl Fn(u
                             } else {
                                 "left open".into()
                             };
-                            events.push(ClientEvent { pid, kind, code, message, action });
+                            // Replayed from before Irish was watching: state only.
+                            if !quiet {
+                                events.push(ClientEvent { pid, kind, code, message, action });
+                            }
                         }
                         None => {}
                     }
@@ -479,39 +509,69 @@ fn label(k: Disconnect) -> &'static str {
 /// Give each client without a log the Player log that belongs to it: the
 /// one whose name carries its pid, or else the one created closest after
 /// it started (as Bloxstrap does, newest log created right after launch).
+/// Either way the log must have been created from 10 s before to 90 s after
+/// the process started: Roblox keeps old logs and Windows reuses pids.
+/// A log that has shown nothing for two minutes is swapped for another
+/// that fits, if there is one.
 fn attach_logs(m: &mut Monitor) {
-    if m.watched.values().all(|w| w.tail.is_some()) {
+    let suspect = |w: &Watched| w.tail.is_some() && !w.log_events && w.attached_at.is_some_and(|t| t.elapsed() >= LOG_RECHECK);
+    if m.watched.values().all(|w| w.tail.is_some() && !suspect(w)) {
         return;
     }
     let Some(dir) = robloxlog::logs_dir() else { return };
     let logs = robloxlog::player_logs(&dir);
-    let pids: Vec<u32> = m.watched.iter().filter(|(_, w)| w.tail.is_none()).map(|(p, _)| *p).collect();
+    let pids: Vec<u32> = m.watched.iter().filter(|(_, w)| w.tail.is_none() || suspect(w)).map(|(p, _)| *p).collect();
     for pid in pids {
-        let started = m.watched[&pid].started;
-        let free: Vec<&(std::path::PathBuf, SystemTime)> = logs.iter().filter(|(p, _)| !m.attached.contains(p)).collect();
-        let by_name = free.iter().find(|(p, _)| {
-            p.file_name().and_then(|n| n.to_str()).and_then(robloxlog::pid_hint) == Some(pid)
-        });
-        let by_time = || {
-            free.iter()
-                .filter_map(|(p, c)| {
-                    // created from 10 s before to 90 s after the process started
-                    let d = match c.duration_since(started) {
-                        Ok(after) => after.as_secs() as i64,
-                        Err(e) => -(e.duration().as_secs() as i64),
-                    };
-                    (-10..=90).contains(&d).then_some((d.unsigned_abs(), p))
-                })
-                .min_by_key(|(d, _)| *d)
-                .map(|(_, p)| p)
+        let w = &m.watched[&pid];
+        let Some(path) = pick_log(&logs, pid, w.started, |p| m.attached.contains(p) || w.rejected.contains(p)) else {
+            // Nothing better: keep this log and look again in two minutes.
+            if let Some(w) = m.watched.get_mut(&pid).filter(|w| w.tail.is_some()) {
+                w.attached_at = Some(Instant::now());
+            }
+            continue;
         };
-        let Some(path) = by_name.map(|(p, _)| p).or_else(by_time).cloned() else { continue };
+        let created = logs.iter().find(|(p, _)| *p == path).map(|(_, c)| *c);
         m.attached.insert(path.clone());
-        if let Some(w) = m.watched.get_mut(&pid) {
+        let old = m.watched.get_mut(&pid).and_then(|w| {
+            let old = w.tail.take().map(|t| t.path);
+            if let Some(o) = &old {
+                w.rejected.insert(o.clone());
+            }
             w.status.has_log = true;
             w.tail = Some(Tail::new(path));
+            w.attached_at = Some(Instant::now());
+            w.log_events = false;
+            // An older log is read from the start: what's in it already happened.
+            w.quiet = created.is_some_and(|c| c.elapsed().map_or(false, |e| e > Duration::from_secs(120)));
+            old
+        });
+        if let Some(o) = old {
+            m.attached.remove(&o);
         }
     }
+}
+
+/// The log for this client among `logs`, skipping the ones `taken` says.
+fn pick_log(
+    logs: &[(std::path::PathBuf, SystemTime)],
+    pid: u32,
+    started: SystemTime,
+    taken: impl Fn(&std::path::PathBuf) -> bool,
+) -> Option<std::path::PathBuf> {
+    // Seconds from the process start to the log's creation, when that's in the window.
+    let offset = |c: &SystemTime| {
+        let d = match c.duration_since(started) {
+            Ok(after) => after.as_secs() as i64,
+            Err(e) => -(e.duration().as_secs() as i64),
+        };
+        (-10..=90).contains(&d).then_some(d.unsigned_abs())
+    };
+    let near: Vec<(&std::path::PathBuf, u64)> =
+        logs.iter().filter(|(p, _)| !taken(p)).filter_map(|(p, c)| offset(c).map(|d| (p, d))).collect();
+    let by_name = near
+        .iter()
+        .find(|(p, _)| p.file_name().and_then(|n| n.to_str()).and_then(robloxlog::pid_hint) == Some(pid));
+    by_name.or_else(|| near.iter().min_by_key(|(_, d)| *d)).map(|(p, _)| (*p).clone())
 }
 
 #[cfg(test)]
@@ -525,6 +585,26 @@ mod tests {
         assert_eq!(auto_page_limit(64 * 1024, 30 * 1024), 12);
         assert_eq!(auto_page_limit(4 * 1024, 2 * 1024), 2);
         assert_eq!(auto_page_limit(32 * 1024, 1024), 2);
+    }
+
+    #[test]
+    fn logs_are_matched_by_time_even_by_name() {
+        let t = |s: u64| UNIX_EPOCH + Duration::from_secs(1_000_000 + s);
+        let p = |n: &str| std::path::PathBuf::from(n);
+        // pid 0x46BB7 = 289719. An old log with that number in its name
+        // (pids are reused) must lose to today's log created right after start.
+        let logs = vec![
+            (p("x_Player_46BB7_last.log"), t(0)),
+            (p("y_Player_00001_last.log"), t(5_002)),
+            (p("z_Player_00002_last.log"), t(9_000)),
+        ];
+        assert_eq!(pick_log(&logs, 0x46BB7, t(5_000), |_| false), Some(p("y_Player_00001_last.log")));
+        // In the window, the name wins over a closer creation time.
+        let logs = vec![(p("a_Player_00001_last.log"), t(5_001)), (p("b_Player_46BB7_last.log"), t(5_004))];
+        assert_eq!(pick_log(&logs, 0x46BB7, t(5_000), |_| false), Some(p("b_Player_46BB7_last.log")));
+        // Taken or rejected logs are skipped; nothing in the window, nothing.
+        assert_eq!(pick_log(&logs, 0x46BB7, t(5_000), |x| x == &p("b_Player_46BB7_last.log")), Some(p("a_Player_00001_last.log")));
+        assert_eq!(pick_log(&logs, 1, t(1), |_| false), None);
     }
 
     #[test]
