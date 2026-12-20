@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { accountName, api, type Account, type ClientInfo, type ClientWatch } from "../lib/api";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { GridIcon, MonitorIcon, XIcon } from "./icons";
+import { GridIcon, MinimizeIcon, MonitorIcon, TabIcon, XIcon } from "./icons";
 import { Avatar } from "./Sidebar";
 
 type Action = "focus" | "minimize" | "park" | "unpark" | "kill";
@@ -85,75 +84,7 @@ function uptime(startedAt: number) {
  * updating here.
  */
 export function ClientsPage(p: Props) {
-  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirmKill, setConfirmKill] = useState<number | null>(null);
-  const anchor = useRef<number | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-
-  // Drop selections of clients that closed.
-  useEffect(() => {
-    setSelected((s) => {
-      const alive = new Set(p.clients.map((c) => c.pid));
-      const next = new Set([...s].filter((pid) => alive.has(pid)));
-      return next.size === s.size ? s : next;
-    });
-  }, [p.clients]);
-
-  /** Ctrl: add/remove one. Shift: a range from the last one. Plain: just this one. */
-  const pick = (pid: number, e: MouseEvent) => {
-    const order = p.clients.map((c) => c.pid);
-    if (e.shiftKey && anchor.current != null && order.includes(anchor.current)) {
-      const [i, j] = [order.indexOf(anchor.current), order.indexOf(pid)].sort((x, y) => x - y);
-      const range = order.slice(i, j + 1);
-      setSelected((s) => new Set(e.ctrlKey || e.metaKey ? [...s, ...range] : range));
-      return;
-    }
-    if (e.ctrlKey || e.metaKey) {
-      setSelected((s) => {
-        const n = new Set(s);
-        if (n.has(pid)) n.delete(pid);
-        else n.add(pid);
-        return n;
-      });
-    } else {
-      setSelected(new Set([pid]));
-    }
-    anchor.current = pid;
-  };
-
-  const cardMenu = (e: MouseEvent, pid: number) => {
-    e.preventDefault();
-    const pids = selected.has(pid) ? p.clients.filter((c) => selected.has(c.pid)).map((c) => c.pid) : [pid];
-    if (!selected.has(pid)) {
-      setSelected(new Set([pid]));
-      anchor.current = pid;
-    }
-    const list = p.clients.filter((c) => pids.includes(c.pid));
-    const one = list.length === 1 ? list[0] : null;
-    const acc = one?.accountId ? p.accounts.get(one.accountId) : undefined;
-    const ready = list.filter((c) => c.window !== "none").map((c) => c.pid);
-    const parked = list.filter((c) => c.parked).map((c) => c.pid);
-    const items: MenuItem[] = [{ header: one ? (acc ? accountName(acc) : `Client ${one.pid}`) : `${list.length} clients selected` }];
-    if (one) items.push({ label: "Bring up", disabled: !ready.length, onClick: () => p.onAction(one.pid, "focus") });
-    items.push(
-      parked.length === list.length
-        ? { label: one ? "Bring back" : "Bring back all", onClick: () => p.onArrange("unpark", pids) }
-        : { label: one ? "Park off-screen" : "Park these", disabled: !ready.length, onClick: () => p.onArrange("park", ready) },
-    );
-    items.push({ label: one ? "Minimize" : "Minimize these", disabled: !ready.length, onClick: () => p.onArrange("minimize", ready) });
-    if (!one) items.push({ label: "Tile these on screen", disabled: !ready.length, onClick: () => p.onArrange("tile", ready) });
-    if (acc) items.push({ separator: true }, { label: "Open roblox.com tab", onClick: () => p.onOpenAccount(acc.id) });
-    items.push(
-      { separator: true },
-      {
-        label: one ? "End process" : `End ${list.length} processes`,
-        danger: true,
-        confirm: one ? "Click again to end it" : "Click again to end them",
-        onClick: () => pids.forEach((x) => p.onAction(x, "kill")),
-      },
-    );
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  };
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const slots = useRef(new Map<number, HTMLDivElement>());
@@ -161,7 +92,7 @@ export function ClientsPage(p: Props) {
   // Tell Irish where each preview box is (window pixels). Only boxes fully
   // on screen get a preview: Windows draws it on top of everything, so the
   // previews are taken away while a menu or dialog is open over them.
-  const covered = menu != null || !!p.paused;
+  const covered = !!p.paused;
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -210,8 +141,7 @@ export function ClientsPage(p: Props) {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <h1 className="mr-1 text-sm font-semibold">Roblox clients</h1>
         <span className="text-xs text-faint">
-          {p.clients.length} running · right-click for more, or to act on several
-          {selected.size > 1 ? ` · ${selected.size} selected` : ""}
+          {p.clients.length} running · click a preview to bring it up
         </span>
         <span className="flex-1" />
         <Check label="Hide from taskbar" value={p.hideTaskbar} onChange={p.setHideTaskbar} />
@@ -238,11 +168,10 @@ export function ClientsPage(p: Props) {
               return (
                 <div
                   key={c.pid}
-                  onContextMenu={(e) => cardMenu(e, c.pid)}
-                  className={`overflow-hidden rounded-md border bg-surface ${selected.has(c.pid) ? "ring-2 ring-iris/70" : ""}`}
+                  className="overflow-hidden rounded-md border bg-surface"
                   style={a ? { borderColor: `${a.color}55` } : undefined}
                 >
-                  <div className="flex cursor-pointer select-none items-center gap-2.5 px-3 py-2" onClick={(e) => pick(c.pid, e)}>
+                  <div className="flex select-none items-center gap-2.5 px-3 py-2">
                     {a ? (
                       <Avatar account={a} url={a.userId ? p.avatars[a.userId] : undefined} size={26} />
                     ) : (
@@ -260,6 +189,21 @@ export function ClientsPage(p: Props) {
                       </div>
                     </div>
                     <span className="srv-chip">{state}</span>
+                    <span className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        className="icon-btn size-6"
+                        title="Minimize"
+                        disabled={c.window === "none" || c.window === "minimized"}
+                        onClick={() => p.onArrange("minimize", [c.pid])}
+                      >
+                        <MinimizeIcon width={12} height={12} />
+                      </button>
+                      {a && (
+                        <button className="icon-btn size-6" title="Open roblox.com tab" onClick={() => p.onOpenAccount(a.id)}>
+                          <TabIcon width={12} height={12} />
+                        </button>
+                      )}
+                    </span>
                   </div>
                   <WatchLine w={c.watch} gameNames={p.gameNames} idleLimit={p.idleLimit} />
 
@@ -269,8 +213,8 @@ export function ClientsPage(p: Props) {
                       if (el) slots.current.set(c.pid, el);
                       else slots.current.delete(c.pid);
                     }}
-                    onClick={(e) => (e.ctrlKey || e.shiftKey || e.metaKey ? pick(c.pid, e) : c.window !== "none" && p.onAction(c.pid, "focus"))}
-                    title="Click to bring this window up · Ctrl or Shift + click to select"
+                    onClick={() => c.window !== "none" && p.onAction(c.pid, "focus")}
+                    title="Click to bring this window up"
                     className="dots relative flex aspect-video cursor-pointer items-center justify-center border-y border-line px-6 text-center text-[11px] text-faint"
                   >
                     {c.window === "none"
@@ -280,7 +224,6 @@ export function ClientsPage(p: Props) {
                         : "Live view"}
                   </div>
 
-                  {/* The everyday actions stay as buttons; more (and several at once) on right-click. */}
                   <div className="grid grid-cols-3 gap-2 p-2">
                     <button
                       className="btn btn-primary h-7 whitespace-nowrap py-0 text-xs"
@@ -327,7 +270,6 @@ export function ClientsPage(p: Props) {
           just off-screen so they keep running and updating here. End process closes the client immediately,
           like Task Manager.
         </p>
-        {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       </div>
     </div>
   );

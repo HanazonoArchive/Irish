@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { JOB_ID, type FriendInGame, type Server } from "../lib/api";
 import { describeServer } from "../lib/serverInfo";
 import { usePersistent } from "../lib/storage";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { ServerDrawer } from "./ServerDrawer";
 import { ServerTile, TILE_HEIGHT } from "./ServerTile";
 import type { Filters, JoinMode, LiveStatus, SavedGame, SortMode, WatchEntry } from "../lib/types";
 import {
   BookmarkIcon,
   ChevronIcon,
+  CopyIcon,
   GamepadIcon,
+  LinkIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
@@ -87,27 +88,9 @@ export function ServerBrowser(p: Props) {
   const [jobError, setJobError] = useState<string | null>(null);
   const [showExtras, setShowExtras] = usePersistent("showExtras", false);
   const savedIds = new Set(p.saved.map((s) => s.jobId));
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
-  /** Right-click on a server (tile or Saved & recent row). */
-  const serverMenu = (e: MouseEvent, place: number, jobId: string, opts: { recent?: boolean; gone?: boolean; details?: () => void }) => {
-    e.preventDefault();
-    const isSaved = savedIds.has(jobId);
-    const link = `https://www.roblox.com/games/start?placeId=${place}&gameInstanceId=${jobId}`;
-    const items: MenuItem[] = [
-      { header: `Server ${shortId(jobId)}` },
-      { label: "Join", disabled: opts.gone || !p.canJoin, hint: p.joinLabel, onClick: () => p.onJoin(place, jobId) },
-    ];
-    if (opts.details) items.push({ label: "Details", onClick: opts.details });
-    items.push(
-      { label: isSaved ? "Unsave" : "Save server", onClick: () => p.onToggleSave(place, jobId) },
-      { separator: true },
-      { label: "Copy Job ID", onClick: () => copy(jobId, "Job ID") },
-      { label: "Copy join link", hint: "Anyone signed in to Roblox can open it to join this server", onClick: () => copy(link, "Join link") },
-    );
-    if (opts.recent && !isSaved) items.push({ separator: true }, { label: "Forget", onClick: () => p.onForgetRecent(jobId) });
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  };
+  const joinLink = (place: number, jobId: string) =>
+    `https://www.roblox.com/games/start?placeId=${place}&gameInstanceId=${jobId}`;
 
   // Friends who are in the game currently loaded.
   const friendsHere = useMemo(
@@ -402,10 +385,9 @@ export function ServerBrowser(p: Props) {
                     key={w.jobId}
                     role="button"
                     tabIndex={0}
-                    title={gone ? "This server has ended" : "Click to join · right-click for more"}
+                    title={gone ? "This server has ended" : "Click to join"}
                     onClick={() => !gone && p.canJoin && p.onJoin(w.placeId, w.jobId)}
                     onKeyDown={(e) => e.key === "Enter" && !gone && p.canJoin && p.onJoin(w.placeId, w.jobId)}
-                    onContextMenu={(e) => serverMenu(e, w.placeId, w.jobId, { recent: w.kind === "recent", gone })}
                     className={`flex cursor-pointer items-center gap-3 px-3 py-1.5 hover:bg-surface-2 ${gone ? "opacity-45" : ""}`}
                   >
                     <StatusDot status={st} />
@@ -423,30 +405,33 @@ export function ServerBrowser(p: Props) {
                       <span className="ml-3 text-faint">place {w.placeId}</span>
                     </span>
                     <StatusText status={st} />
-                    {/* Taking a server off this list is frequent: a button, not just the menu. */}
-                    {w.kind === "saved" ? (
-                      <button
-                        className="icon-btn size-6 text-gold"
-                        title="Unsave"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onToggleSave(w.placeId, w.jobId);
-                        }}
-                      >
-                        <BookmarkIcon filled width={13} height={13} />
+                    {/* Every action is a button here; none of them joins. */}
+                    <span className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                      <button className="icon-btn size-6" title="Copy Job ID" onClick={() => copy(w.jobId, "Job ID")}>
+                        <CopyIcon width={13} height={13} />
                       </button>
-                    ) : (
                       <button
                         className="icon-btn size-6"
-                        title="Forget"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onForgetRecent(w.jobId);
-                        }}
+                        title="Copy join link (anyone signed in to Roblox can open it to join this server)"
+                        onClick={() => copy(joinLink(w.placeId, w.jobId), "Join link")}
                       >
-                        <XIcon width={13} height={13} />
+                        <LinkIcon width={13} height={13} />
                       </button>
-                    )}
+                      {w.kind === "saved" ? (
+                        <button className="icon-btn size-6 text-gold" title="Unsave" onClick={() => p.onToggleSave(w.placeId, w.jobId)}>
+                          <BookmarkIcon filled width={13} height={13} />
+                        </button>
+                      ) : (
+                        <>
+                          <button className="icon-btn size-6" title="Save server" onClick={() => p.onToggleSave(w.placeId, w.jobId)}>
+                            <BookmarkIcon width={13} height={13} />
+                          </button>
+                          <button className="icon-btn size-6" title="Forget" onClick={() => p.onForgetRecent(w.jobId)}>
+                            <XIcon width={13} height={13} />
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </li>
                 );
               })}
@@ -487,10 +472,9 @@ export function ServerBrowser(p: Props) {
                   canJoin={p.canJoin}
                   onOpen={() => setOpenId(s.id)}
                   onJoin={() => p.loadedPlace && p.onJoin(p.loadedPlace, s.id)}
-                  onMenu={(e) => {
-                    if (p.loadedPlace)
-                      serverMenu(e, p.loadedPlace, s.id, { gone: p.statuses[s.id]?.status === "gone", details: () => setOpenId(s.id) });
-                  }}
+                  onToggleSave={() => p.loadedPlace && p.onToggleSave(p.loadedPlace, s.id)}
+                  onCopyId={() => copy(s.id, "Job ID")}
+                  onCopyLink={() => p.loadedPlace && copy(joinLink(p.loadedPlace, s.id), "Join link")}
                 />
               ))}
             </div>
@@ -521,7 +505,6 @@ export function ServerBrowser(p: Props) {
         )}
       </div>
 
-      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {openServer && p.loadedPlace && (
         <ServerDrawer
           server={openServer}

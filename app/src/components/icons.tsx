@@ -132,6 +132,13 @@ export const GridIcon = (p: P) => (
     <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1" />
   </svg>
 );
+export const LinkIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
+    <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />
+  </svg>
+);
+
 export const CopyIcon = (p: P) => (
   <svg {...base} {...p}>
     <rect x="8" y="8" width="12" height="12" rx="2" />
